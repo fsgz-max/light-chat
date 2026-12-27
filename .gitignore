@@ -1,0 +1,11 @@
+# модель, ключ подписи и всё, что собирается
+/models/
+/signing/
+/build-app/
+/out/
+/tests/out/
+# прежняя сборка на llama.cpp: нужна только для сравнений
+/llama.cpp/
+/build-android/
+/phone/
+.DS_Store

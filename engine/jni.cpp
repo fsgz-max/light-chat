@@ -1,0 +1,143 @@
+// Мост между приложением и движком. Все вызовы, кроме stop, идут из одного потока приложения
+#include "chat.h"
+#include <asm/hwcap.h>
+#include <jni.h>
+#include <sys/auxv.h>
+
+struct Session {
+    Model model;
+    Vocab vocab;
+    std::unique_ptr<Chat> chat;
+    std::string cache;            // папка для начала разговора и списка нужных экспертов
+    std::atomic<bool> stop { false };
+
+    std::string hot() const { return cache + "/experts.bin"; }
+
+    // Кто был нужен в этот раз: при следующем запуске они прочитаются сразу
+    void remember() const {
+        const std::vector<int> keys = model.store.recent();
+        if (keys.empty()) { return; }
+        if (FILE * f = fopen(hot().c_str(), "wb")) { fwrite(keys.data(), 4, keys.size(), f); fclose(f); }
+    }
+
+    void warm_up() {
+        std::vector<int> keys(n2::LAYERS*n2::EXPERTS);
+        FILE * f = fopen(hot().c_str(), "rb");
+        if (!f) { return; }
+        keys.resize(fread(keys.data(), 4, keys.size(), f));
+        fclose(f);
+        model.store.preload(keys);
+    }
+};
+
+static std::string text(JNIEnv * env, jbyteArray a) {
+    std::string s(a ? env->GetArrayLength(a) : 0, 0);
+    if (!s.empty()) { env->GetByteArrayRegion(a, 0, s.size(), (jbyte *) s.data()); }
+    return s;
+}
+
+static std::string path(JNIEnv * env, jstring j) {
+    const char * c = env->GetStringUTFChars(j, nullptr);
+    const std::string s = c;
+    env->ReleaseStringUTFChars(j, c);
+    return s;
+}
+
+// Ошибка движка становится исключением приложения
+template <typename F> static auto guard(JNIEnv * env, F && f) -> decltype(f()) {
+    try {
+        return f();
+    } catch (const std::exception & e) {
+        // сообщение русское, а JNI ждёт особую запись UTF-8: в пределах обычных букв она совпадает с настоящей
+        env->ThrowNew(env->FindClass("java/io/IOException"), e.what());
+    }
+    return decltype(f())();
+}
+
+// Без этих команд процессора движок не работает, а приложение закрылось бы без объяснений
+static void check_cpu() {
+    const unsigned long a = getauxval(AT_HWCAP), b = getauxval(AT_HWCAP2);
+    if (!(a & HWCAP_ASIMDDP) || !(a & HWCAP_ASIMDHP) || !(b & HWCAP2_I8MM)) {
+        throw std::runtime_error("Процессор этого телефона слишком старый для модели: у него нет команд dotprod, fp16 или i8mm");
+    }
+}
+
+#define FN(type, name) extern "C" JNIEXPORT type JNICALL Java_io_github_fsgzmax_lightchat_Core_##name
+
+FN(jlong, open)(JNIEnv * env, jclass, jstring model, jstring cache, jint ctx, jint megabytes, jintArray cores, jboolean gpu) {
+    return guard(env, [&]() -> jlong {
+        check_cpu();
+        Config c;
+        c.ctx      = ctx;
+        c.ring     = 2048;
+        c.budget   = (size_t) megabytes << 20;
+        c.gpu      = gpu;
+        c.cores.resize(env->GetArrayLength(cores));
+        env->GetIntArrayRegion(cores, 0, c.cores.size(), c.cores.data());
+        c.threads  = c.cores.size();
+        c.io_cores = { 0, 1 };
+        auto s = std::make_unique<Session>();
+        s->cache = path(env, cache);
+        s->model.load(path(env, model), c);
+        s->vocab.load(s->model.file);
+        s->chat = std::make_unique<Chat>(s->model, s->vocab);
+        s->warm_up();
+        return (jlong) s.release();
+    });
+}
+
+FN(void, close)(JNIEnv *, jclass, jlong h) {
+    std::unique_ptr<Session> s((Session *) h);
+    s->remember();
+}
+
+FN(void, start)(JNIEnv * env, jclass, jlong h, jbyteArray system, jboolean think) {
+    Session & s = *(Session *) h;
+    guard(env, [&] { s.model.take_cores(); s.chat->start(text(env, system), think, s.cache); });
+}
+
+FN(void, add)(JNIEnv * env, jclass, jlong h, jboolean user, jbyteArray t) { ((Session *) h)->chat->add(user, text(env, t)); }
+
+// Ответ: { чем кончилось, прочитано слов, написано слов, мс до первого слова, мс на ответ }
+FN(jintArray, ask)(JNIEnv * env, jclass, jlong h, jbyteArray question, jboolean think, jfloat temperature, jobject sink) {
+    Session & s = *(Session *) h;
+    const jmethodID put = env->GetMethodID(env->GetObjectClass(sink), "put", "(I[B)V");
+    return guard(env, [&]() -> jintArray {
+        s.stop = false;
+        s.model.take_cores();
+        Chat::Settings set;
+        set.think       = think;
+        set.temperature = temperature;
+        const Chat::Result r = s.chat->ask(text(env, question), set, [&](Chat::Kind kind, const std::string & t) {
+            jbyteArray a = env->NewByteArray(t.size());
+            env->SetByteArrayRegion(a, 0, t.size(), (const jbyte *) t.data());
+            env->CallVoidMethod(sink, put, (jint) kind, a);
+            env->DeleteLocalRef(a);
+            return !s.stop && !env->ExceptionCheck();
+        });
+        const jint v[5] = { r.end, r.read, r.words, (jint) (r.first*1000), (jint) (r.seconds*1000) };
+        jintArray out = env->NewIntArray(5);
+        env->SetIntArrayRegion(out, 0, 5, v);
+        return out;
+    });
+}
+
+// Прочитать начало вопроса, который ещё набирают. true - осталось что читать
+FN(jboolean, draft)(JNIEnv * env, jclass, jlong h, jbyteArray t, jboolean think) {
+    Session & s = *(Session *) h;
+    return guard(env, [&]() -> jboolean {
+        s.model.take_cores();
+        s.model.calm(true); // спешить некуда: вопрос ещё не дописан
+        return s.chat->draft(text(env, t), think);
+    });
+}
+
+// Беречь энергию: ответ чуть медленнее, но телефон греется меньше. Можно менять посреди ответа
+FN(void, calm)(JNIEnv *, jclass, jlong h, jboolean on) { ((Session *) h)->model.calm(on); }
+
+FN(void, stop)(JNIEnv *, jclass, jlong h) { ((Session *) h)->stop = true; }
+FN(jboolean, undo)(JNIEnv *, jclass, jlong h) { return ((Session *) h)->chat->undo(); }
+FN(jint, length)(JNIEnv *, jclass, jlong h) { return ((Session *) h)->chat->length(); }
+FN(jboolean, save)(JNIEnv * env, jclass, jlong h, jstring file) { return ((Session *) h)->chat->save(path(env, file)); }
+FN(jboolean, load)(JNIEnv * env, jclass, jlong h, jstring file) { return ((Session *) h)->chat->load(path(env, file)); }
+FN(jstring, gpu)(JNIEnv * env, jclass, jlong h) { return env->NewStringUTF(((Session *) h)->model.gpu_name().c_str()); }

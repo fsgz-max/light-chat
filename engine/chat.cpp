@@ -1,0 +1,271 @@
+#include "chat.h"
+#include <cstdio>
+#include <random>
+
+static constexpr int RESERVE = 64; // столько слов разговора оставляем на ответ, иначе вопрос не берём
+static constexpr int AHEAD = 900, SIP = 64; // сколько слов недописанного вопроса читать заранее (больше нельзя будет отменить) и сколько за раз
+
+Chat::Chat(Model & model, const Vocab & vocab) : m(model), v(vocab) {
+    std::random_device d;
+    random = ((uint64_t) d() << 32 | d()) | 1;
+}
+
+// ---- сборка разговора ----
+
+void Chat::say(int32_t who, const std::string & text) {
+    todo.push_back(who);
+    todo.push_back(Vocab::TEXT);
+    v.encode(text, todo);
+    todo.push_back(Vocab::END);
+}
+
+void Chat::effort(bool think) {
+    if (mode == think) { return; }
+    say(Vocab::SYSTEM, think ? "Thinking effort level: 0.45" : "Thinking effort level: 0");
+    mode = think;
+}
+
+void Chat::start(const std::string & system, bool think, const std::string & cache) {
+    static const std::string who = "You are Neutrino-2, an AI assistant by Fermion Research.";
+    m.clear();
+    todo.clear();
+    mode = -1;
+    mark = {};
+    base = {};
+    say(Vocab::SYSTEM, system.empty() ? who : who + "\n\n" + system);
+    effort(think);
+    if (cache.empty()) { return; }
+    uint64_t h = 1469598103934665603u;
+    for (int32_t id : todo) { h = (h ^ (uint32_t) id)*1099511628211u; }
+    char name[40];
+    snprintf(name, sizeof(name), "/start-%016llx.kv", (unsigned long long) h);
+    std::vector<int32_t> note;
+    if (m.restore(cache + name, note)) { todo.clear(); return; }
+    m.eval(todo.data(), todo.size(), false);
+    todo.clear();
+    m.save(cache + name, {});
+}
+
+void Chat::add(bool user, const std::string & text) {
+    if (user) { say(Vocab::USER, text); return; }
+    say(Vocab::MODEL, text);
+    todo.push_back(Vocab::STOP);
+}
+
+bool Chat::back(const Mark & to) {
+    if (to.length < 0 || !m.rewind(to.length, to.conv)) { return false; }
+    todo = to.todo;
+    mode = to.mode;
+    return true;
+}
+
+bool Chat::undo() {
+    if (!back(mark)) { return false; }
+    mark = {};
+    base = {};
+    return true;
+}
+
+void Chat::forget() {
+    back(base);
+    base = {};
+}
+
+bool Chat::save(const std::string & file) {
+    forget();
+    std::vector<int32_t> note = { mode };
+    note.insert(note.end(), todo.begin(), todo.end());
+    return m.save(file, note);
+}
+
+bool Chat::load(const std::string & file) {
+    std::vector<int32_t> note;
+    mark = {};
+    base = {};
+    todo.clear();
+    mode = -1;
+    if (!m.restore(file, note) || note.empty()) { m.clear(); return false; }
+    mode = note[0];
+    todo.assign(note.begin() + 1, note.end());
+    return true;
+}
+
+// ---- вопрос ----
+
+// Вопрос словами модели, считая от места from. Недописанный - без конца
+std::vector<int32_t> Chat::question(const Mark & from, const std::string & text, bool think, bool whole) {
+    const int was = mode;
+    std::vector<int32_t> out = from.todo;
+    std::swap(out, todo);
+    mode = from.mode;
+    effort(think);
+    todo.push_back(Vocab::USER);
+    todo.push_back(Vocab::TEXT);
+    v.encode(text, todo);
+    if (whole) {
+        todo.push_back(Vocab::END);
+        if (!think) { todo.push_back(Vocab::MODEL); todo.push_back(Vocab::TEXT); }
+    }
+    std::swap(out, todo);
+    mode = was;
+    return out;
+}
+
+static bool begins(const std::vector<int32_t> & a, const std::vector<int32_t> & with) {
+    return a.size() >= with.size() && std::equal(with.begin(), with.end(), a.begin());
+}
+
+bool Chat::draft(const std::string & text, bool think) {
+    if (base.length < 0) {
+        if (todo.size() > 8) { // разговор приходится перечитывать: сначала он сам
+            const int k = std::min<int>(SIP, todo.size());
+            if (m.length() + (int) todo.size() + RESERVE > m.limit()) { return false; }
+            m.eval(todo.data(), k, false);
+            todo.erase(todo.begin(), todo.begin() + k);
+            return true;
+        }
+        base = here();
+        ahead.clear();
+    }
+    // последнее слово ещё могут дописать или исправить
+    size_t n = text.find_last_of(" \n");
+    while (n != std::string::npos && n > 0 && (text[n - 1] == ' ' || text[n - 1] == '\n')) { --n; }
+    const std::vector<int32_t> want = question(base, n == std::string::npos ? "" : text.substr(0, n), think, false);
+    if (!begins(want, ahead)) {
+        if (begins(ahead, want)) { return false; } // стёрли последние слова: возможно, наберут их снова
+        if (!m.rewind(base.length, base.conv)) { return false; }
+        ahead.clear();
+    }
+    const int left = std::min<int>(want.size(), AHEAD) - (int) ahead.size(), k = std::min(left, SIP);
+    if (k <= 0 || m.length() + left + RESERVE > m.limit()) { return false; }
+    m.eval(want.data() + ahead.size(), k, false);
+    ahead.insert(ahead.end(), want.begin() + ahead.size(), want.begin() + ahead.size() + k);
+    return left > k;
+}
+
+// ---- ответ ----
+
+// Порциями: чтение длинного разговора можно остановить и видно, сколько осталось
+const float * Chat::read(const Listener & on, bool & go) {
+    const int n = todo.size(), step = 256;
+    const float * l = nullptr;
+    int i = 0;
+    for (; i < n && go; i += step) {
+        const int k = std::min(step, n - i);
+        l = m.eval(todo.data() + i, k, i + k == n);
+        if (n > step) { go = on(PROGRESS, std::to_string((i + k)*100/n)); }
+    }
+    todo.erase(todo.begin(), todo.begin() + std::min(i, n));
+    return go ? l : nullptr;
+}
+
+// Случайный выбор среди вероятных: самые вероятные слова, вместе набирающие долю top_p
+int32_t Chat::choose(const float * l, const Settings & s) {
+    float peak = -INFINITY;
+    for (int i = 0; i < n2::VOCAB; ++i) { peak = std::max(peak, l[i]); }
+    const float t = std::max(s.temperature, 1e-3f), low = peak - 12*t; // менее вероятных в e^12 раз не рассматриваем
+    std::vector<std::pair<float, int32_t>> c;
+    for (int i = 0; i < n2::VOCAB; ++i) { if (l[i] >= low) { c.push_back({ l[i], i }); } }
+    std::sort(c.begin(), c.end(), [](const auto & a, const auto & b) { return a.first > b.first; });
+    float total = 0, sum = 0;
+    for (auto & p : c) { total += p.first = expf((p.first - peak)/t); }
+    size_t n = 0;
+    while (n < c.size() && sum < s.top_p*total) { sum += c[n++].first; }
+    random ^= random << 13; random ^= random >> 7; random ^= random << 17;
+    float r = (random >> 40)/(float) (1 << 24)*sum;
+    for (size_t i = 0; i < n; ++i) { if ((r -= c[i].first) < 0) { return c[i].second; } }
+    return c[0].second;
+}
+
+// Хвост ответа повторяет сам себя: один и тот же отрывок до 60 слов не меньше четырёх раз подряд, всего от 160 слов
+static bool looping(const std::vector<int32_t> & w) {
+    const int n = w.size();
+    for (int p = 1; p <= 60; ++p) {
+        const int need = std::max(160, 4*p);
+        if (n < need + p) { continue; }
+        int same = 0;
+        while (same < need && w[n - 1 - same] == w[n - 1 - same - p]) { ++same; }
+        if (same == need) { return true; }
+    }
+    return false;
+}
+
+// Сколько байт в начале строки составляют целые знаки: последний может быть ещё не дописан
+static size_t whole(const std::string & s) {
+    const size_t n = s.size();
+    for (size_t k = 1; k <= 3 && k <= n; ++k) {
+        const uint8_t c = s[n - k];
+        if ((c & 0xC0) == 0x80) { continue; }
+        const size_t len = c >= 0xF0 ? 4 : c >= 0xE0 ? 3 : c >= 0xC0 ? 2 : 1;
+        return len > k ? n - k : n;
+    }
+    return n;
+}
+
+Chat::Result Chat::ask(const std::string & text, const Settings & s, const Listener & on) {
+    Result r;
+    const double t0 = now_s();
+    if (base.length < 0) { base = here(); ahead.clear(); }
+    std::vector<int32_t> want = question(base, text, s.think, true);
+    r.read = want.size();
+    if (base.length + r.read + RESERVE > m.limit()) {
+        forget();
+        r.end = FULL;
+        return r;
+    }
+    if (begins(want, ahead)) { // начало вопроса уже прочитано, пока его набирали
+        want.erase(want.begin(), want.begin() + ahead.size());
+    } else {
+        m.rewind(base.length, base.conv);
+    }
+    todo = std::move(want);
+    mode = s.think;
+    mark = std::move(base);
+    base = {};
+
+    bool go = true;
+    const float * l = read(on, go);
+    if (!l) { r.end = STOPPED; return r; } // остановили ещё на чтении: вопрос останется в разговоре без ответа
+    r.first = now_s() - t0;
+
+    const double t1 = now_s();
+    Kind kind = ANSWER;
+    std::string piece;
+    std::vector<int32_t> words;
+    m.more = true;
+    const auto flush = [&](bool all) {
+        const size_t n = all ? piece.size() : whole(piece);
+        if (!n) { return true; }
+        const bool ok = on(kind, piece.substr(0, n));
+        piece.erase(0, n);
+        return ok;
+    };
+    while (true) {
+        const int32_t id = choose(l, s);
+        if (id == Vocab::STOP) { todo = { id }; break; }
+        ++r.words;
+        if (id >= Vocab::WORDS) { // служебный знак: началась или кончилась часть ответа
+            go = flush(true);
+            if (id == Vocab::THINK) { kind = THOUGHT; } else if (id == Vocab::TEXT) { kind = ANSWER; }
+        } else {
+            v.append(id, piece);
+            words.push_back(id);
+            go = flush(false);
+        }
+        if (!go)                                                { r.end = STOPPED; }
+        else if (m.length() + 4 > m.limit())                    { r.end = FULL; }
+        else if (words.size() % 16 == 0 && looping(words))      { r.end = LOOP; }
+        if (r.end != DONE) { // обрываем сами: дописываем конец сообщения, чтобы следующий вопрос начался правильно
+            todo = { id };
+            if (id != Vocab::END) { todo.push_back(Vocab::END); }
+            todo.push_back(Vocab::STOP);
+            break;
+        }
+        l = m.eval(&id, 1, true);
+    }
+    flush(true);
+    m.more = false;
+    m.rest_gpu();
+    r.seconds = now_s() - t1;
+    return r;
+}
