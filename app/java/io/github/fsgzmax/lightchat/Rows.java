@@ -119,7 +119,7 @@ final class Rows extends BaseAdapter {
                 box.setOrientation(LinearLayout.VERTICAL);
                 box.setPadding(look.dp(10), look.dp(2), side, look.dp(2));
                 TextView head = look.button("", v -> actions.thought(rowOf(v)));
-                head.setTextSize(14);
+                look.size(head, 14);
                 head.setTextColor(look.dim);
                 head.setPadding(look.dp(8), 0, look.dp(12), 0);
                 box.addView(head, new LinearLayout.LayoutParams(WRAP, WRAP));
@@ -158,7 +158,7 @@ final class Rows extends BaseAdapter {
                 t.setLineSpacing(0, kind == Row.HEAD ? 1.1f : 1.24f);
                 t.setPadding(side, look.dp(kind == Row.HEAD ? 14 : kind == Row.ITEM ? 3 : 6), side, look.dp(kind == Row.ITEM ? 3 : 6));
                 if (kind == Row.HEAD) Look.strong(t);
-                if (kind == Row.FORMULA) { t.setGravity(Gravity.CENTER_HORIZONTAL); t.setTextSize(17); }
+                if (kind == Row.FORMULA) { t.setGravity(Gravity.CENTER_HORIZONTAL); look.size(t, 17); }
                 if (kind == Row.QUOTE) { t.setTextColor(look.dim); t.setPadding(side + look.dp(14), look.dp(6), side, look.dp(6)); }
                 t.setOnLongClickListener(hold);
                 return t;
@@ -215,7 +215,7 @@ final class Rows extends BaseAdapter {
             default: {
                 TextView t = (TextView) v;
                 t.setText(r.text);
-                if (r.kind == Row.HEAD) t.setTextSize(r.level <= 1 ? 22 : r.level == 2 ? 20 : 17.5f);
+                if (r.kind == Row.HEAD) look.size(t, r.level <= 1 ? 22 : r.level == 2 ? 20 : 17.5f);
                 boolean links = r.text instanceof Spanned && ((Spanned) r.text).getSpans(0, r.text.length(), URLSpan.class).length > 0;
                 t.setMovementMethod(links ? LinkMovementMethod.getInstance() : null);
                 t.setLongClickable(true);
@@ -224,12 +224,14 @@ final class Rows extends BaseAdapter {
     }
 
     /** Итог под ответом: чем кончился и с какой скоростью писался */
-    private static String total(Base.Message m) {
+    private String total(Base.Message m) {
         String how = m.end == Core.STOPPED ? "Остановлен" : m.end == Core.FULL ? "Память разговора кончилась" : m.end == Core.LOOP ? "Модель начала повторяться, остановлено" : "";
-        if (m.millis <= 0 || m.words < 5) return how;
-        String speed = String.format(Locale.ROOT, "%.1f", m.words * 1000f / m.millis).replace('.', ',') + " ток/с";
+        if (m.millis <= 0 || m.words < 5 || !Engine.prefs(c).getBoolean("numbers", true)) return how;
+        String speed = speed(m.words, m.millis);
         return how.isEmpty() ? speed : how + " · " + speed;
     }
+
+    static String speed(int words, long millis) { return String.format(Locale.ROOT, "%.1f", words * 1000f / millis).replace('.', ',') + " ток/с"; }
 
     private void table(TableLayout t, List<CharSequence[]> cells) {
         t.removeAllViews();

@@ -5,7 +5,11 @@ import android.content.Context;
 import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
 import android.database.sqlite.SQLiteOpenHelper;
+import java.io.IOException;
+import java.io.Writer;
+import java.text.DateFormat;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 /** Разговоры и сообщения на диске */
@@ -94,6 +98,19 @@ final class Base extends SQLiteOpenHelper {
         t.put("time", System.currentTimeMillis());
         db.update("chats", t, "id=" + chat, null);
     }
+
+    /** Все разговоры обычным текстом, от старых к новым */
+    void export(Writer to) throws IOException {
+        List<Chat> all = chats();
+        Collections.reverse(all);
+        for (Chat h : all) {
+            to.write("==== " + h.title + " ====\n" + DateFormat.getDateTimeInstance(DateFormat.LONG, DateFormat.SHORT).format(h.time) + "\n\n");
+            for (Message m : messages(h.id)) to.write((m.user ? "Вы:\n" : "Модель:\n") + m.text.trim() + "\n\n");
+            to.write("\n");
+        }
+    }
+
+    void clear() { getWritableDatabase().delete("chats", null, null); }
 
     /** Удалить сообщения, начиная с этого */
     void cut(long chat, long from) { getWritableDatabase().delete("messages", "chat=" + chat + " AND id>=" + from, null); }

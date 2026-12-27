@@ -1,0 +1,90 @@
+package io.github.fsgzmax.lightchat;
+
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.content.SharedPreferences;
+import android.os.BatteryManager;
+import android.os.PowerManager;
+import android.os.SystemClock;
+
+/**
+ * Сколько сил тратить на ответ. Самый быстрый темп каждой ступени задаёт настройка, а когда корпус подходит к пределу температуры,
+ * темп плавно снижается дальше: ровная работа чуть медленнее лучше, чем быстрая до перегрева, после которого телефон сам режет частоты
+ */
+final class Heat {
+    static final int COOL = 0, FAIR = 1, FAST = 2; // ступени: прохладно, в меру, быстро
+    static final int LIMIT = 40;                   // обычный предел, градусов
+
+    // Замедление одним числом. 0 - на полную; до CALM видеоядро ещё на полной частоте, но ядра процессора без работы засыпают;
+    // дальше снижается частота видеоядра, а после REST появляются паузы между словами. MOST - около четырёх слов в секунду: ещё медленнее
+    // выигрывает доли градуса, а ждать приходится вдвое дольше
+    private static final double CALM = 0.2, REST = 1.2, MOST = 1.6;
+    private static final double[] LEAST = { 0.93, 0.42, 0 };
+
+    private final Context app;
+    private final PowerManager power;
+    private double extra, trend;                   // замедление, накопленное за время выше предела; на сколько градусов в секунду теплеет
+    private long looked;                           // когда смотрели в прошлый раз, мс
+    private boolean told;                          // система умеет сообщать температуру корпуса
+    private volatile float degrees = Float.NaN;
+    private volatile boolean held;
+    private volatile int pause;
+
+    Heat(Context c) {
+        app = c;
+        power = c.getSystemService(PowerManager.class);
+    }
+
+    /** Температура корпуса, градусов; NaN - неизвестна */
+    float degrees() { return degrees; }
+
+    /** Темп снижен, потому что корпус подошёл к пределу */
+    boolean held() { return held; }
+
+    /** Передышка между словами, если одной частоты уже мало */
+    void rest() { if (pause > 0) SystemClock.sleep(pause); }
+
+    /**
+     * Назначить движку темп. Вызывается раз в пару секунд, пока он работает.
+     * reading - читает вопрос: это недолго, а ждать первого слова обиднее всего, поэтому пока не горячо, читают все ядра
+     */
+    void care(long handle, SharedPreferences prefs, boolean reading) {
+        int mode = prefs.getInt("heat", FAIR), limit = prefs.getInt("limit", LIMIT);
+        double least = LEAST[mode];
+        long now = SystemClock.elapsedRealtime();
+        float t = skin();
+        if (!Float.isNaN(t)) {
+            double passed = (now - looked) / 1000.0;
+            if (looked == 0 || passed > 60) extra = trend = 0; // долго не работали: успел остыть
+            else trend += (1 - Math.exp(-passed / 20)) * ((t - degrees) / passed - trend);
+            extra = clamp(extra + 0.012 * Math.min(passed, 5) * (t - limit), 0, MOST - least);
+            degrees = t;
+            looked = now;
+        }
+        double slow = least;
+        if (limit == 0) {
+            // предела нет, но система уже сбавляет частоты сама: бережём хотя бы процессор, слов выйдет столько же
+            if (power.getCurrentThermalStatus() != PowerManager.THERMAL_STATUS_NONE) slow = Math.max(least, CALM / 2);
+        } else if (looked != 0) {
+            slow = clamp(least + extra + 0.3 * (degrees + 20 * trend - limit + 0.5), least, MOST); // смотрим на 20 секунд вперёд и начинаем чуть заранее
+        }
+        held = slow > least + 0.05 && limit != 0;
+        pause = (int) (180 * Math.max(0, slow - REST));
+        int pace = slow <= CALM ? 0 : (int) (480 * Math.exp(Math.min(slow, REST) - CALM));
+        if (reading) Core.effort(handle, mode == COOL || held ? 4 : 0, slow > 0, 0);
+        else Core.effort(handle, slow == 0 ? 0 : pace < 850 ? 4 : 3, slow > 0, pace);
+    }
+
+    /** Температура корпуса. Система сообщает её долей от порога сильного нагрева: он наступает при 45 градусах, а доля 0 - на 30 градусов раньше */
+    private float skin() {
+        float part = power.getThermalHeadroom(0);
+        if (part > 0) { told = true; return 45 - 30 * (1 - part); }
+        if (told) return Float.NaN; // спросили слишком рано
+        Intent battery = app.registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED)); // не умеет - судим по батарее
+        int t = battery == null ? 0 : battery.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0);
+        return t == 0 ? Float.NaN : t / 10f + 3;
+    }
+
+    private static double clamp(double x, double from, double to) { return Math.max(from, Math.min(to, x)); }
+}

@@ -24,6 +24,17 @@ Model::~Model() {
 
 std::string Model::gpu_name() const { return use_gpu ? gpu->name() : ""; }
 
+void Model::obey() {
+    const uint32_t w = wish;
+    if (w == obeyed) { return; }
+    obeyed = w;
+    const std::vector<int> & all = cfg.cores;
+    const size_t k = w & 15;
+    if (!all.empty()) { pool.use(k && k < all.size() ? std::vector<int>(all.begin() + 1, all.begin() + 1 + k) : all); }
+    pool.calm = w >> 4 & 1;
+    if (use_gpu) { gpu->pace(w >> 8); }
+}
+
 void Model::rest_gpu() { if (use_gpu) { gpu->idle(); } }
 
 static int layer_of(int slot) { return slot < LAYERS ? slot : 6 + (slot - LAYERS) % 12; }

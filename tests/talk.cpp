@@ -1,9 +1,10 @@
 // Разговор в терминале. Строка на входе - вопрос. Команды:
-//   /new - новый разговор      /think, /fast - думать перед ответом или нет      /greedy - без случайности, для сравнений
+//   /new - новый разговор      /think 20|45|80, /fast - думать перед ответом (и сколько) или нет      /greedy - без случайности, для сравнений
 //   /undo - забыть последний вопрос с ответом      /save файл, /load файл - состояние разговора
 //   /type текст - прочитать вопрос, будто его набирают      /file файл - вопрос из файла
 //   /q текст, /say текст - напомнить прошлый вопрос и прошлый ответ
-// LIMIT=n обрывает ответы после n кусков текста, PRELOAD=1 сразу занимает всю память экспертами
+// LIMIT=n обрывает ответы после n кусков текста, PRELOAD=1 сразу занимает всю память экспертами, EFFORT=4:1:600 - беречь телефон:
+// сколько ядер, засыпать ли без работы, темп видеоядра
 #include "chat.h"
 #include <cstdio>
 #include <iostream>
@@ -37,6 +38,11 @@ int main(int argc, char ** argv) {
             }
             m.store.preload(all);
         }
+        if (const char * e = getenv("EFFORT")) {
+            int cores = 0, calm = 0, pace = 0;
+            sscanf(e, "%d:%d:%d", &cores, &calm, &pace);
+            m.effort({cores, calm != 0, pace});
+        }
         Chat::Settings s;
         s.temperature = atof(argv[6]);
         fprintf(stderr, "загрузка %.2f с\n", now_s() - t);
@@ -48,12 +54,12 @@ int main(int argc, char ** argv) {
                 chat.start("", s.think, argv[2]);
                 continue;
             }
-            if (q == "/think") {
-                s.think = true;
+            if (q.rfind("/think", 0) == 0) {
+                s.think = q.size() > 7 ? atoi(q.c_str() + 7) : 45;
                 continue;
             }
             if (q == "/fast") {
-                s.think = false;
+                s.think = 0;
                 continue;
             }
             if (q == "/undo") {

@@ -8,7 +8,8 @@ class Chat {
 public:
     enum Kind { ANSWER, THOUGHT, PROGRESS }; // PROGRESS: text - сколько процентов прочитано
     enum End  { DONE, STOPPED, FULL, LOOP }; // сам закончил; остановили; кончилась память разговора; зациклился
-    struct Settings { bool think = false; float temperature = 0.6f, top_p = 0.95f; };
+    // think - сколько размышлять перед ответом, в сотых: 0 - отвечать сразу; уровни создателей модели - 20, 45 и 80, у каждого свой предел
+    struct Settings { int think = 0; float temperature = 0.6f, top_p = 0.95f; };
     struct Result   { End end = DONE; int read = 0, words = 0; double first = 0, seconds = 0; }; // first - секунд до первого слова
     // Получает текст целыми знаками UTF-8. Вернуть false - остановить
     using Listener = std::function<bool(Kind kind, const std::string & text)>;
@@ -16,13 +17,13 @@ public:
     Chat(Model & model, const Vocab & vocab);
 
     // Новый разговор. Начало у всех разговоров одно и то же: прочитанное однажды берётся из файла в папке cache
-    void start(const std::string & system, bool think, const std::string & cache);
+    void start(const std::string & system, int think, const std::string & cache);
     // Прошлое сообщение: для разговоров, чьё состояние не сохранилось
     void add(bool user, const std::string & text);
     Result ask(const std::string & question, const Settings & s, const Listener & on);
     // Вопрос ещё набирают: прочитать его готовое начало, чтобы после отправки ответ пошёл почти сразу.
     // За один вызов читает немного; true - осталось что читать
-    bool draft(const std::string & text, bool think);
+    bool draft(const std::string & text, int think);
     bool undo();              // забыть последний вопрос и ответ на него
     bool save(const std::string & file);
     bool load(const std::string & file);
@@ -32,7 +33,7 @@ private:
     Model       & m;
     const Vocab & v;
     std::vector<int32_t> todo;  // что модель ещё не прочла
-    int  mode = -1;             // какой уровень размышлений ей назван последним: 0 - без них, 1 - с ними
+    int  mode = -1;             // какой уровень размышлений ей назван последним
     struct Mark { int length = -1, mode = -1; std::vector<int32_t> todo; std::vector<float> conv; }; // место разговора, куда можно вернуться
     Mark mark;                  // перед последним вопросом
     Mark base;                  // перед вопросом, который набирают
@@ -40,10 +41,10 @@ private:
     uint64_t random;
 
     void    say(int32_t who, const std::string & text);
-    void    effort(bool think);
+    void    effort(int think);
     Mark    here() const { return { m.length(), mode, todo, m.conv_state() }; }
     bool    back(const Mark & to);
-    std::vector<int32_t> question(const Mark & from, const std::string & text, bool think, bool whole);
+    std::vector<int32_t> question(const Mark & from, const std::string & text, int think, bool whole);
     void    forget();           // забыть недописанный вопрос
     int32_t choose(const float * l, const Settings & s);
     const float * read(const Listener & on, bool & go); // прочесть накопленное

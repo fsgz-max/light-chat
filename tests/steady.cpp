@@ -25,7 +25,7 @@ static int num(const char * p) {
 
 int main(int argc, char ** a) {
     if (argc < 7) {
-        puts("Запуск: steady модель.gguf слова.bin секунд экспертов_МБ ядра(765432) бережно(0, 1 или секунд до перехода)");
+        puts("Запуск: steady модель.gguf слова.bin секунд экспертов_МБ ядра(765432) сколько_ядер(0 - все) [бережно(0/1) темп]");
         return 1;
     }
     FILE * f = fopen(a[2], "rb");
@@ -38,7 +38,7 @@ int main(int argc, char ** a) {
         return 1;
     }
     fclose(f);
-    const double limit = atof(a[3]), after = atof(a[6]);
+    const double limit = atof(a[3]);
     Config c;
     c.ctx = 4096;
     c.budget = (size_t) atoi(a[4]) << 20;
@@ -51,7 +51,7 @@ int main(int argc, char ** a) {
     try {
         Model m;
         m.load(a[1], c);
-        m.calm(after == 1);
+        m.effort({atoi(a[6]), argc > 7 && atoi(a[7]), argc > 8 ? atoi(a[8]) : 0});
         m.eval(tok.data(), 60, true);
         m.more = true;
         const double t0 = now_s();
@@ -68,9 +68,6 @@ int main(int argc, char ** a) {
                 ++k;
             }
             const double t = now_s();
-            if (after > 1 && t - t0 > after) {
-                m.calm(true);
-            }
             if (t - t1 >= 10) {
                 const double cs = cpu_s();
                 printf("%3.0f с: %4d слов, %5.1f мс на слово, процессор %3.0f мс, видео %ld, большие ядра %d/%d/%d, промахов %.0f\n", t - t0, done,

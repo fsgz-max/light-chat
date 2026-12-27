@@ -1,7 +1,9 @@
-// Потоки вычислений. Каждый закреплён за своим быстрым ядром. Работа делится на мелкие задания: кто свободен, берёт следующее.
+// Потоки вычислений. Каждый закреплён за своим ядром, набор ядер можно менять на ходу. Работа делится на мелкие задания: кто свободен,
+// берёт следующее.
 // Без работы поток ждёт одним из двух способов. Быстро: крутится вхолостую, и система держит ядрам высокую частоту.
 // Бережно (calm): почти сразу засыпает, пока считает видеоядро, процессор отдыхает и греется меньше, но частоты ниже
 #pragma once
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
@@ -30,22 +32,37 @@ inline void nap(double seconds) {
 
 class Pool {
 public:
+    static constexpr int MAX = 8;
+
     // cores: номера ядер; первый - для главного потока. Пустой список: без закрепления
-    void start(int n_threads, const std::vector<int> & cores_) {
-        cores = cores_;
-        n     = n_threads;
+    void start(int n_threads, const std::vector<int> & cores) {
+        n = std::clamp(n_threads, 1, MAX);
+        for (int i = 0; i < MAX; ++i) { core[i] = i < (int) cores.size() ? cores[i] : -1; }
+        crew = n;
         for (int i = 1; i < n; ++i) {
             threads.emplace_back([this, i] { loop(i); });
         }
     }
 
+    // Работать дальше на этих ядрах, их не больше, чем потоков. Лишние потоки спят и не просыпаются. Вызывать между работами
+    void use(const std::vector<int> & cores) {
+        const int k = std::clamp((int) cores.size(), 1, n);
+        for (int i = 0; i < k && i < (int) cores.size(); ++i) { core[i] = cores[i]; }
+        crew.store(k, std::memory_order_seq_cst);
+        pin_all();
+        changes.fetch_add(1, std::memory_order_seq_cst);
+        wake(changes);
+    }
+
     ~Pool() {
         stop = true;
         stir();
+        changes.fetch_add(1, std::memory_order_seq_cst);
+        wake(changes);
         for (auto & t : threads) { t.join(); }
     }
 
-    int size() const { return n; }
+    int size() const { return n; } // сколько всего потоков: у каждого своя рабочая память
     std::atomic<bool> calm { false };
 
     // Закрепить все потоки заново, начиная с вызвавшего
@@ -67,7 +84,7 @@ public:
 
     // Выполнить f(номер задания, номер потока) для всех заданий и дождаться конца
     template <typename F> void run(int n_jobs, F && f) {
-        if (n == 1 || n_jobs <= 1) {
+        if (crew.load(std::memory_order_relaxed) == 1 || n_jobs <= 1) {
             for (int j = 0; j < n_jobs; ++j) { f(j, 0); }
             return;
         }
@@ -89,7 +106,9 @@ private:
     static constexpr double EAGER = 2e-3, CALM = 40e-6, STIRRED = 400e-6;
 
     int n = 1;
-    std::vector<int>         cores;
+    std::atomic<int> crew { 1 };          // сколько потоков сейчас работает: с нулевого (главного) по crew - 1
+    std::atomic<int> core[MAX];           // за каким ядром закреплён каждый, -1 - ни за каким
+    std::atomic<uint32_t> changes { 0 };  // сколько раз менялся состав: за этим числом следят лишние потоки
     std::vector<std::thread> threads;
     void  * ctx = nullptr;
     void (* call)(void *, int, int) = nullptr;
@@ -105,33 +124,41 @@ private:
     // Закрепить вызвавший поток за ядром потока i
     void pin(int i) const {
 #ifdef __linux__
-        if (i < (int) cores.size()) {
+        if (const int c = core[i]; c >= 0) {
             cpu_set_t set;
             CPU_ZERO(&set);
-            CPU_SET(cores[i], &set);
+            CPU_SET(c, &set);
             sched_setaffinity(0, sizeof(set), &set); // нельзя - не страшно, просто медленнее
         }
 #endif
     }
 
-    // Спящие проснутся, как только сменится номер работы. Напрямую через систему: в библиотеке перед сном ещё 64 мкс холостого ожидания
+    // Уснуть, пока число равно seen, и разбудить уснувших. Напрямую через систему: в библиотеке перед сном ещё 64 мкс холостого ожидания
+    static void doze(std::atomic<uint32_t> & what, uint32_t seen) {
+#ifdef __linux__
+        syscall(SYS_futex, &what, FUTEX_WAIT_PRIVATE, seen, nullptr, nullptr, 0);
+#else
+        what.wait(seen, std::memory_order_seq_cst);
+#endif
+    }
+
+    static void wake(std::atomic<uint32_t> & what) {
+#ifdef __linux__
+        syscall(SYS_futex, &what, FUTEX_WAKE_PRIVATE, MAX, nullptr, nullptr, 0);
+#else
+        what.notify_all();
+#endif
+    }
+
+    // Спящие проснутся, как только сменится номер работы
     void call_up(uint32_t g) {
         gen.store(g, std::memory_order_seq_cst);
-        if (!asleep.load(std::memory_order_seq_cst)) { return; }
-#ifdef __linux__
-        syscall(SYS_futex, &gen, FUTEX_WAKE_PRIVATE, n, nullptr, nullptr, 0);
-#else
-        gen.notify_all();
-#endif
+        if (asleep.load(std::memory_order_seq_cst)) { wake(gen); }
     }
 
     void sleep(uint32_t seen) {
         asleep.fetch_add(1, std::memory_order_seq_cst);
-#ifdef __linux__
-        syscall(SYS_futex, &gen, FUTEX_WAIT_PRIVATE, seen, nullptr, nullptr, 0);
-#else
-        gen.wait(seen, std::memory_order_seq_cst);
-#endif
+        doze(gen, seen);
         asleep.fetch_sub(1, std::memory_order_seq_cst);
     }
 
@@ -156,6 +183,10 @@ private:
         uint32_t seen = 0, pinned = 0;
         double patience = EAGER;
         while (true) {
+            while (i >= crew.load(std::memory_order_seq_cst) && !stop) { // этот поток сейчас лишний
+                const uint32_t c = changes.load(std::memory_order_seq_cst);
+                if (i >= crew.load(std::memory_order_seq_cst) && !stop) { doze(changes, c); }
+            }
             double limit = 0;
             for (int spins = 1; gen.load(std::memory_order_acquire) == seen; ++spins) {
                 cpu_relax();

@@ -2,7 +2,7 @@ package io.github.fsgzmax.lightchat;
 
 import java.io.IOException;
 
-/** Движок на C++ (engine/jni.cpp). Всё, кроме stop, вызывается из потока {@link Engine} */
+/** Движок на C++ (engine/jni.cpp). Всё, кроме stop и effort, вызывается из потока {@link Engine} */
 final class Core {
     static { System.loadLibrary("engine"); }
 
@@ -13,17 +13,17 @@ final class Core {
 
     static native long open(String model, String cache, int ctx, int megabytes, int[] cores, boolean gpu) throws IOException;
     static native void close(long h);
-    /** Новый разговор */
-    static native void start(long h, byte[] system, boolean think) throws IOException;
+    /** Новый разговор. think - сколько размышлять перед ответом, в сотых: 0 - отвечать сразу, уровни модели - 20, 45 и 80 */
+    static native void start(long h, byte[] system, int think) throws IOException;
     /** Напомнить прошлое сообщение */
     static native void add(long h, boolean user, byte[] text);
     /** { чем кончилось, прочитано слов, написано слов, мс до первого слова, мс на ответ } */
-    static native int[] ask(long h, byte[] question, boolean think, float temperature, Sink sink) throws IOException;
+    static native int[] ask(long h, byte[] question, int think, float temperature, Sink sink) throws IOException;
     static native void stop(long h);
-    /** Беречь энергию: ответ чуть медленнее, но телефон греется меньше. Можно менять посреди ответа */
-    static native void calm(long h, boolean on);
+    /** Сколько сил тратить: ядер (0 - все), засыпать ли им без работы, темп видеоядра в микросекундах (0 - как можно быстрее). Можно менять посреди ответа */
+    static native void effort(long h, int cores, boolean calm, int pace);
     /** Прочитать начало вопроса, который ещё набирают. true - осталось что читать */
-    static native boolean draft(long h, byte[] text, boolean think) throws IOException;
+    static native boolean draft(long h, byte[] text, int think) throws IOException;
     /** Забыть последний вопрос вместе с ответом. false - уже нельзя, разговор нужно читать заново */
     static native boolean undo(long h);
     static native int length(long h);

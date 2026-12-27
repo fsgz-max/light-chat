@@ -91,7 +91,7 @@ FN(void, close)(JNIEnv *, jclass, jlong h) {
     s->remember();
 }
 
-FN(void, start)(JNIEnv * env, jclass, jlong h, jbyteArray system, jboolean think) {
+FN(void, start)(JNIEnv * env, jclass, jlong h, jbyteArray system, jint think) {
     Session & s = *(Session *) h;
     guard(env, [&] { s.model.take_cores(); s.chat->start(text(env, system), think, s.cache); });
 }
@@ -99,7 +99,7 @@ FN(void, start)(JNIEnv * env, jclass, jlong h, jbyteArray system, jboolean think
 FN(void, add)(JNIEnv * env, jclass, jlong h, jboolean user, jbyteArray t) { ((Session *) h)->chat->add(user, text(env, t)); }
 
 // Ответ: { чем кончилось, прочитано слов, написано слов, мс до первого слова, мс на ответ }
-FN(jintArray, ask)(JNIEnv * env, jclass, jlong h, jbyteArray question, jboolean think, jfloat temperature, jobject sink) {
+FN(jintArray, ask)(JNIEnv * env, jclass, jlong h, jbyteArray question, jint think, jfloat temperature, jobject sink) {
     Session & s = *(Session *) h;
     const jmethodID put = env->GetMethodID(env->GetObjectClass(sink), "put", "(I[B)V");
     return guard(env, [&]() -> jintArray {
@@ -123,17 +123,16 @@ FN(jintArray, ask)(JNIEnv * env, jclass, jlong h, jbyteArray question, jboolean 
 }
 
 // Прочитать начало вопроса, который ещё набирают. true - осталось что читать
-FN(jboolean, draft)(JNIEnv * env, jclass, jlong h, jbyteArray t, jboolean think) {
+FN(jboolean, draft)(JNIEnv * env, jclass, jlong h, jbyteArray t, jint think) {
     Session & s = *(Session *) h;
     return guard(env, [&]() -> jboolean {
         s.model.take_cores();
-        s.model.calm(true); // спешить некуда: вопрос ещё не дописан
         return s.chat->draft(text(env, t), think);
     });
 }
 
-// Беречь энергию: ответ чуть медленнее, но телефон греется меньше. Можно менять посреди ответа
-FN(void, calm)(JNIEnv *, jclass, jlong h, jboolean on) { ((Session *) h)->model.calm(on); }
+// Сколько сил тратить: ядер (0 - все), засыпать ли без работы, темп видеоядра в микросекундах (0 - как можно быстрее). Можно менять посреди ответа
+FN(void, effort)(JNIEnv *, jclass, jlong h, jint cores, jboolean calm, jint pace) { ((Session *) h)->model.effort({ cores, (bool) calm, pace }); }
 
 FN(void, stop)(JNIEnv *, jclass, jlong h) { ((Session *) h)->stop = true; }
 FN(jboolean, undo)(JNIEnv *, jclass, jlong h) { return ((Session *) h)->chat->undo(); }

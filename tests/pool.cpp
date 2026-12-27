@@ -20,7 +20,7 @@ int main(int argc, char ** argv) {
             for (int j = 0; j < 300; ++j) { bad += hits[j] != (j < jobs); }
             ++rounds;
             const int kind = rnd(8);
-            if (kind == 0) { nap(1e-6*rnd(300)); } else if (kind == 1) { nap(1e-6*rnd(120)); p.stir(); nap(1e-6*rnd(60)); } else if (kind == 2) { p.stir(); } else if (kind == 3) { p.pin_all(); }
+            if (kind == 0) { nap(1e-6*rnd(300)); } else if (kind == 1) { nap(1e-6*rnd(120)); p.stir(); nap(1e-6*rnd(60)); } else if (kind == 2) { p.stir(); } else if (kind == 3) { p.pin_all(); } else if (kind == 4) { p.use(std::vector<int>(1 + rnd(threads), -1)); }
         }
         printf("потоков %d: по потокам", threads);
         for (int t = 0; t < threads; ++t) { printf(" %d", by[t*32]); }

@@ -56,7 +56,13 @@ public:
     bool   use_gpu = false;
     bool   more    = false;       // идёт ответ: следующее слово понадобится почти наверняка, видеоядру можно готовить его заранее
     void   rest_gpu();            // ответ окончен: отпустить видеоядро
-    void   calm(bool on) { pool.calm = on; } // беречь энергию: чуть медленнее, но телефон греется меньше
+    // Сколько сил тратить. Можно менять из другого потока посреди ответа: вступит в силу со следующего слова
+    struct Effort {
+        int  cores = 0;           // на скольких ядрах считать, 0 - на всех. Если не на всех, то без самого быстрого: оно греет сильнее прочих
+        bool calm  = false;       // без работы сразу засыпать, а не ждать её вхолостую
+        int  pace  = 0;           // темп видеоядра (см. gpu.h), 0 - как можно быстрее
+    };
+    void   effort(const Effort & e) { wish = (uint32_t) e.pace << 8 | (uint32_t) e.calm << 4 | (uint32_t) e.cores; }
     void   take_cores() { pool.pin_all(); } // система забирает быстрые ядра у свёрнутого приложения: перед ответом занимаем их снова
     double times[12] = { 0 };     // куда ушло время, для замеров
     static const char * time_names[12];
@@ -91,6 +97,9 @@ private:
 
     Config cfg;
     Pool   pool;
+    std::atomic<uint32_t> wish { 0 }; // сколько сил просили тратить
+    uint32_t obeyed = 0;              // и сколько тратим
+    void     obey();
     std::unique_ptr<Gpu> gpu;
     std::vector<Layer> layers;
     std::vector<Slot>  slots;

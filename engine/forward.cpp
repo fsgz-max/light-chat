@@ -326,6 +326,7 @@ void Model::layer(int slot, int ip, int pass, int T, std::vector<State *> & bloc
     const Slot  & S = slots[slot];
     const bool fresh = ip % 6 == 0; // первый слой блока начинает новый поток, старый уходит в смесь
     { Clock c { times[0] }; inputs(L, ip, pass, T, blocks, x, msg); }
+    if (gpu_on) { gpu->soon(); } // пока считается внимание, видеоядро успеет проснуться
     attention(L, S, T);
     {
         Clock c { times[3] };
@@ -404,6 +405,7 @@ const float * Model::eval(const int32_t * tokens, int n, bool need_logits) {
     while (n > 0) {
         const int T = few ? 1 : std::min(n, cfg.batch);
         if (n_past + T > cfg.ctx) { throw std::runtime_error("разговор не помещается в память"); }
+        obey();
         gpu_on = use_gpu && T == 1 && gpu->begin(more || n > 1);
         pool.run(T, [&](int t, int) {
             float * d = x0.d + (size_t) t*N;
@@ -430,6 +432,7 @@ const float * Model::eval(const int32_t * tokens, int n, bool need_logits) {
         ring_from = std::max(ring_from, n_past - std::min(cfg.ring, cfg.ctx));
         tokens += T; n -= T;
         if (need_logits && !n) { // оценки нужны только для последнего слова
+            if (gpu_on) { gpu->soon(); }
             const State * states[8];
             int ns = 0;
             for (State * b : blocks) { states[ns++] = b; }

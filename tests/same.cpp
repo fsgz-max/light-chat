@@ -45,6 +45,10 @@ int main(int argc, char ** a) {
     if (!f || fread(&n, 4, 1, f) != 1) {
         return 1;
     }
+    if (n < 46) {
+        puts("Слишком короткий текст: нужно не меньше 46 слов");
+        return 1;
+    }
     t.resize(n);
     if (fread(t.data(), 4, n, f) != (size_t) n) {
         return 1;
@@ -84,6 +88,9 @@ int main(int argc, char ** a) {
         const auto p = run(1, 1), s = run(0, 1);
         show("пачкой и по одному", p, s);
         if (c.gpu) {
+            m.effort({4, true, 700}); // меньше ядер, видеоядро в темпе
+            const auto q = run(0, 1);
+            show("быстро и в темпе", s, q);
             m.use_gpu = false;
             const auto z = run(0, 1);
             show("видеоядро и процессор", s, z);
@@ -97,4 +104,8 @@ int main(int argc, char ** a) {
     show("всё по одному, дважды", s1, s2);
     show("всё по одному и всё по шесть", s1, s6);
     show("пачкой и по одному", p1, s1);
+    m.effort({3, true, 900}); // меньше ядер, видеоядро в темпе
+    const auto q1 = run(0, 1), q2 = run(1, 6);
+    show("быстро и в темпе", s1, q1);
+    show("быстро и в темпе, пачкой", s1, q2);
 }

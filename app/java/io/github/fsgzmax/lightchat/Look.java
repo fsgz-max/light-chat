@@ -1,13 +1,16 @@
 package io.github.fsgzmax.lightchat;
 
+import android.app.Activity;
 import android.content.Context;
 import android.content.res.ColorStateList;
+import android.content.res.Configuration;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.view.Gravity;
 import android.view.View;
+import android.view.WindowInsetsController;
 import android.widget.ImageView;
 import android.widget.TextView;
 
@@ -15,11 +18,12 @@ import android.widget.TextView;
 final class Look {
     final int back, surface, line, text, dim, gold, onGold, link, code;
     private final Context c;
-    private final float density;
+    private final float density, scale; // scale - размер текста из настроек
 
     Look(Context c) {
         this.c = c;
         density = c.getResources().getDisplayMetrics().density;
+        scale = Engine.prefs(c).getInt("size", 100) / 100f;
         back = c.getColor(R.color.back); surface = c.getColor(R.color.surface); line = c.getColor(R.color.line);
         text = c.getColor(R.color.text); dim = c.getColor(R.color.dim); code = c.getColor(R.color.code);
         gold = c.getColor(R.color.gold); onGold = c.getColor(R.color.on_gold); link = c.getColor(R.color.link);
@@ -27,11 +31,24 @@ final class Look {
 
     int dp(float v) { return Math.round(v * density); }
 
+    void size(TextView t, float sp) { t.setTextSize(sp * scale); }
+
+    /** Размер текста в настройках поменяли */
+    boolean old() { return scale != Engine.prefs(c).getInt("size", 100) / 100f; }
+
+    /** Рисуем под полосками системы; их значки должны быть видны на нашем фоне */
+    void window(Activity a) {
+        a.getWindow().setDecorFitsSystemWindows(false);
+        boolean light = (c.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) != Configuration.UI_MODE_NIGHT_YES;
+        int dark = WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS | WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS; // тёмные значки на светлом фоне
+        a.getWindow().getDecorView().getWindowInsetsController().setSystemBarsAppearance(light ? dark : 0, dark);
+    }
+
     static int fade(int color, float alpha) { return color & 0xFFFFFF | Math.round(alpha * 255) << 24; }
 
     TextView label(float sp, int color) {
         TextView t = new TextView(c);
-        t.setTextSize(sp);
+        size(t, sp);
         t.setTextColor(color);
         t.setLinkTextColor(link);
         return t;

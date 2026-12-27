@@ -6,7 +6,6 @@ import android.content.SharedPreferences;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.Looper;
-import android.os.PowerManager;
 import android.os.Process;
 import java.io.File;
 import java.nio.charset.StandardCharsets;
@@ -37,7 +36,7 @@ final class Engine {
     private final SharedPreferences prefs;
     private final Handler main = new Handler(Looper.getMainLooper()), work;
     private final File states, cache;
-    private final PowerManager power;
+    private final Heat heat;
 
     // Видно экрану (меняется под замком this)
     private int state = CLOSED, percent;
@@ -45,20 +44,23 @@ final class Engine {
     private Base.Message reply;
     private String error;
     private Watcher watcher;
-    private boolean posted, visible;
+    private boolean posted;
+    private int screens, budget;                             // сколько наших экранов на виду; сколько памяти получили эксперты, МБ
+    private long began;                                      // когда пошли слова ответа
 
     // Только для потока движка, кроме handle: по нему экран просит остановиться
     private volatile long handle;
     private volatile boolean stopped;
     private long inChat = NONE, inLast, inBefore = -1;       // какой разговор модель помнит (0 - новый), до какого сообщения и до какого может отступить
-    private boolean dirty, inThink;                          // состояние новее того, что на диске; с каким режимом начат новый разговор
+    private boolean dirty;                                   // состояние новее того, что на диске
+    private int inThink;                                     // с какой глубиной размышлений начат новый разговор
     private static final long NONE = -1;
 
     private Engine(Context c) {
         app = c;
         base = Base.get(c);
         prefs = prefs(c);
-        power = c.getSystemService(PowerManager.class);
+        heat = new Heat(app);
         states = new File(c.getNoBackupFilesDir(), "states");
         cache = new File(c.getNoBackupFilesDir(), "start");
         states.mkdirs();
@@ -78,6 +80,14 @@ final class Engine {
     synchronized long chat() { return chat; }
     synchronized String error() { return error; }
     synchronized boolean busy() { return state >= RECALLING; }
+    synchronized int memory() { return handle == 0 ? 0 : budget; }
+
+    /** Скорость и температура, пока пишется ответ */
+    synchronized String numbers() {
+        long ms = System.currentTimeMillis() - began;
+        String t = Float.isNaN(heat.degrees()) ? "" : " · корпус " + Math.round(heat.degrees()) + "°" + (heat.held() ? ", сбавляю темп" : "");
+        return reply == null || reply.words < 5 || ms <= 0 ? "" : Rows.speed(reply.words, ms) + t;
+    }
 
     /** Копия ответа, который сейчас пишется в этом разговоре, или null */
     synchronized Base.Message reply(long inChat) {
@@ -89,13 +99,14 @@ final class Engine {
 
     /** Приложение на экране: загрузить модель заранее, чтобы первый вопрос не ждал */
     void warm() {
-        synchronized (this) { visible = true; }
+        synchronized (this) { screens++; }
         work.removeCallbacks(sleep);
         work.post(() -> { try { open(); } catch (Exception e) { fail(e); } });
     }
 
     /** Вопрос набирают: модель тем временем читает его начало, и после отправки ответ пойдёт почти сразу */
-    void typing(long id, long edited, String text, boolean think) { // edited - вопрос, который он заменит, или 0
+    void typing(long id, long edited, String text, int think) { // edited - вопрос, который он заменит, или 0
+        if (!prefs.getBoolean("ahead", true)) return;
         synchronized (this) {
             if (busy()) return;
             typedChat = id; typedOver = edited; typed = text; typedThink = think;
@@ -105,17 +116,21 @@ final class Engine {
     }
     private long typedChat, typedOver;
     private String typed;
-    private boolean typedThink;
+    private int typedThink;
 
     /** Приложение свернули: если ничего не пишется, вернуть память телефону */
     void rest() {
-        synchronized (this) { visible = false; }
+        synchronized (this) { if (--screens > 0) return; } // открыт другой наш экран
+        later();
+    }
+
+    private void later() {
         work.removeCallbacks(sleep);
         work.postDelayed(sleep, IDLE_MS);
     }
 
     /** Ответить на последнее сообщение разговора */
-    void ask(long id, boolean think) {
+    void ask(long id, int think) {
         synchronized (this) {
             if (busy()) return;
             state = handle == 0 ? LOADING : READING;
@@ -142,6 +157,23 @@ final class Engine {
     /** Указания изменились: начатый, но ещё не отправленный новый разговор начать заново */
     void restart() { work.post(() -> { if (inChat == 0) inChat = NONE; }); }
 
+    /** Сколько места занимают сохранённые состояния разговоров */
+    long saved() {
+        long n = 0;
+        for (File f : files()) n += f.length();
+        return n;
+    }
+
+    /** Удалить все разговоры */
+    void clear() {
+        base.clear();
+        work.post(() -> {
+            for (File f : files()) f.delete();
+            inChat = NONE;
+            dirty = false;
+        });
+    }
+
     /** Разговор удалён: его состояние больше не нужно */
     void forget(long id) {
         work.post(() -> {
@@ -154,14 +186,14 @@ final class Engine {
 
     private final Runnable sleep = () -> { if (!busy() && !shown()) close(); };
 
-    private synchronized boolean shown() { return visible; }
+    private synchronized boolean shown() { return screens > 0; }
 
     private final Runnable ahead = this::readAhead;
 
     private void readAhead() {
         long id, edited;
         String text;
-        boolean think;
+        int think;
         synchronized (this) { id = typedChat; edited = typedOver; text = typed; think = typedThink; }
         if (busy() || !shown() || handle == 0) return;
         try {
@@ -170,6 +202,7 @@ final class Engine {
             if (!all.isEmpty() && all.get(all.size() - 1).user) all.remove(all.size() - 1); // вопрос без ответа при отправке нового исчезнет
             if (edited != 0 && inChat == id && inLast >= edited) keep(); // передумают менять - прежний ответ не придётся перечитывать
             recall(id, all.isEmpty() ? 0 : all.get(all.size() - 1).id, all, think);
+            Core.effort(handle, 4, true, 600); // спешить некуда: вопрос ещё не дописан
             if (Core.draft(handle, bytes(text.stripLeading()), think)) work.post(ahead); // понемногу: если нажмут «Отправить», ждать недолго
         } catch (Exception e) {
             fail(e);
@@ -209,7 +242,10 @@ final class Engine {
     private void open() throws Exception {
         if (handle != 0) return;
         set(LOADING);
-        handle = Core.open(model(app).getPath(), cache.getPath(), CTX, megabytes(), cores(), prefs.getBoolean("gpu", true));
+        trim(cache.listFiles((d, n) -> n.startsWith("start-")), KEEP_BYTES / 6); // начало разговора своё у каждых указаний и глубины размышлений
+        int mb = megabytes();
+        handle = Core.open(model(app).getPath(), cache.getPath(), CTX, mb, cores(), prefs.getBoolean("gpu", true));
+        synchronized (this) { budget = mb; }
         inChat = NONE;
         set(READY);
     }
@@ -266,17 +302,23 @@ final class Engine {
         dirty = false;
         for (File f : files()) if (f.getName().startsWith(inChat + "-")) f.delete();
         Core.save(handle, file(inChat, inLast).getPath());
-        File[] all = files();
-        Arrays.sort(all, Comparator.comparingLong(f -> -f.lastModified()));
-        long total = 0;
-        for (File f : all) if ((total += f.length()) > KEEP_BYTES) f.delete();
+        trim(files(), KEEP_BYTES);
     }
 
-    /** Телефон нагрелся - работаем бережно: слов за минуту столько же, а процессор занят на треть меньше. Остыл - снова быстро */
-    private void care() { Core.calm(handle, power.getCurrentThermalStatus() != PowerManager.THERMAL_STATUS_NONE); }
+    /** Оставить самые новые из файлов, сколько поместится */
+    private static void trim(File[] all, long bytes) {
+        if (all == null) return;
+        Arrays.sort(all, Comparator.comparingLong(f -> -f.lastModified()));
+        for (File f : all) if ((bytes -= f.length()) < 0) f.delete();
+    }
+
+    /** Указания, с которых начинается каждый разговор */
+    static String instructions(SharedPreferences p) {
+        return ((p.getBoolean("brief", false) ? "Отвечай кратко: самое важное, в нескольких предложениях.\n" : "") + p.getString("system", "")).trim();
+    }
 
     /** Модель должна помнить разговор ровно до сообщения last (0 - пустой разговор) */
-    private void recall(long id, long last, List<Base.Message> old, boolean think) throws Exception {
+    private void recall(long id, long last, List<Base.Message> old, int think) throws Exception {
         if (inChat == 0 && last == 0 && inThink == think) inChat = id; // новый разговор, вопрос которого читали при наборе, получил номер
         if (inChat == id && inLast == last && (id != 0 || inThink == think)) return;
         if (inChat == id && inBefore == last && Core.undo(handle)) { inLast = last; inBefore = -1; return; }
@@ -287,11 +329,11 @@ final class Engine {
         dirty = false;
         if (last != 0 && Core.load(handle, file(id, last).getPath())) return;
         inThink = think;
-        Core.start(handle, bytes(prefs.getString("system", "").trim()), think);
+        Core.start(handle, bytes(instructions(prefs)), think);
         for (Base.Message m : old) Core.add(handle, m.user, bytes(m.text));
     }
 
-    private void answer(long id, boolean think) {
+    private void answer(long id, int think) {
         Base.Message out;
         synchronized (this) { out = reply; }
         try {
@@ -304,31 +346,34 @@ final class Engine {
             recall(id, last, all, think);
 
             StringBuilder text = new StringBuilder(), thought = new StringBuilder();
-            long[] saved = { System.currentTimeMillis(), 0 };
-            care();
+            long[] saved = { System.currentTimeMillis(), System.currentTimeMillis() }; // когда сохраняли написанное и когда смотрели на нагрев
+            heat.care(handle, prefs, true);
             Core.Sink sink = (kind, b) -> {
                 String s = new String(b, StandardCharsets.UTF_8);
+                boolean first = kind != Core.PROGRESS && out.words == 0;
                 synchronized (this) {
                     if (kind == Core.PROGRESS) {
                         percent = Integer.parseInt(s);
                     } else {
-                        state = WRITING;
+                        if (first) began = System.currentTimeMillis();
                         reply.words++;
+                        state = WRITING;
                         if (kind == Core.THOUGHT) reply.thought = thought.append(s).toString(); else reply.text = text.append(s).toString();
                     }
                 }
                 tell();
-                if (System.currentTimeMillis() - saved[1] > 2000) {
+                if (first || System.currentTimeMillis() - saved[1] > 2000) {
                     saved[1] = System.currentTimeMillis();
-                    care();
+                    heat.care(handle, prefs, kind == Core.PROGRESS);
                 }
+                heat.rest();
                 if (System.currentTimeMillis() - saved[0] > 3000 && text.length() > 0) { // если систему заставят закрыть приложение, написанное не пропадёт
                     saved[0] = System.currentTimeMillis();
                     out.end = Core.STOPPED;
                     base.put(id, out);
                 }
             };
-            int[] r = stopped ? new int[] { Core.STOPPED, 0, 0, 0, 0 } : Core.ask(handle, bytes(question.text), think, 0.6f, sink);
+            int[] r = stopped ? new int[] { Core.STOPPED, 0, 0, 0, 0 } : Core.ask(handle, bytes(question.text), think, prefs.getInt("mood", 6) / 10f, sink);
             out.end = r[0]; out.words = r[2]; out.first = r[3]; out.millis = r[4];
             if (out.words > 0) base.put(id, out); // остановили до первого слова - вопрос остаётся без ответа
             if (out.end == Core.FULL && out.words == 0) { inChat = NONE; } else { inBefore = last; inLast = out.id != 0 ? out.id : question.id; dirty = out.id != 0; }
@@ -343,7 +388,7 @@ final class Engine {
             fail(e);
         }
         main.post(() -> Keeper.stop(app));
-        if (!shown()) rest();
+        if (!shown()) later();
     }
 
     private static byte[] bytes(String s) { return s.getBytes(StandardCharsets.UTF_8); }

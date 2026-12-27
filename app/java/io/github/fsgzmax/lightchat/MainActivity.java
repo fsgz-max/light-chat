@@ -3,7 +3,6 @@ package io.github.fsgzmax.lightchat;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Intent;
-import android.content.res.Configuration;
 import android.graphics.Insets;
 import android.os.Bundle;
 import android.text.Editable;
@@ -14,7 +13,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
-import android.view.WindowInsetsController;
+import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.AbsListView;
 import android.widget.EditText;
@@ -65,11 +64,8 @@ public final class MainActivity extends Activity implements Engine.Watcher, Rows
         look = new Look(this);
         base = Base.get(this);
         engine = Engine.get(this);
-        getWindow().setDecorFitsSystemWindows(false);
+        look.window(this);
         setContentView(build());
-        boolean light = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) != Configuration.UI_MODE_NIGHT_YES;
-        int dark = WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS | WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS; // тёмные значки на светлом фоне
-        getWindow().getInsetsController().setSystemBarsAppearance(light ? dark : 0, dark);
         openChat(state == null ? 0 : state.getLong("chat"));
         if (state != null && state.getLong("edited") != 0) edit(state.getLong("edited"));
     }
@@ -84,6 +80,11 @@ public final class MainActivity extends Activity implements Engine.Watcher, Rows
         super.onStart();
         engine.watch(this);
         engine.warm();
+        if (look.old()) { recreate(); return; } // в настройках поменяли размер текста
+        boolean gone = chat != 0;
+        for (Base.Chat h : base.chats()) gone &= h.id != chat;
+        if (gone) { side.close(this); openChat(0); } // а разговоры удалили
+        enter();
         onEngine();
     }
 
@@ -100,6 +101,7 @@ public final class MainActivity extends Activity implements Engine.Watcher, Rows
         page = new LinearLayout(this);
         page.setOrientation(LinearLayout.VERTICAL);
         page.setFocusableInTouchMode(true);
+        page.setDefaultFocusHighlightEnabled(false); // с настоящей клавиатурой система осветлила бы весь экран
         root.addView(page);
 
         LinearLayout bar = new LinearLayout(this);
@@ -148,11 +150,14 @@ public final class MainActivity extends Activity implements Engine.Watcher, Rows
         input.setId(R.id.input);
         input.setBackground(null);
         input.setHint("Спросите что-нибудь");
-        input.setTextSize(16);
+        look.size(input, 16);
         input.setTextColor(look.text);
         input.setHintTextColor(look.dim);
-        input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
-        input.setMaxLines(7);
+        input.setOnEditorActionListener((v, id, e) -> {
+            if (!Engine.prefs(this).getBoolean("enter", false) || e != null && e.isShiftPressed()) return false; // новая строка
+            if (!engine.busy()) send();
+            return true;
+        });
         input.setPadding(look.dp(14), look.dp(11), look.dp(14), look.dp(7));
         input.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
@@ -221,10 +226,23 @@ public final class MainActivity extends Activity implements Engine.Watcher, Rows
     /** Модель начинает читать вопрос, пока его набирают */
     private void typed() {
         String s = input.getText().toString();
-        if (!s.trim().isEmpty()) engine.typing(chat, edited, s, thinks());
+        if (!s.trim().isEmpty()) engine.typing(chat, edited, s, depth());
     }
 
     private boolean thinks() { return Engine.prefs(this).getBoolean("think", false); }
+
+    /** Глубина размышлений: 0 - отвечать сразу */
+    private int depth() { return thinks() ? Engine.prefs(this).getInt("depth", 45) : 0; }
+
+    /** Клавиша Enter: начинает новую строку или отправляет вопрос */
+    private void enter() {
+        int text = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES;
+        boolean sends = Engine.prefs(this).getBoolean("enter", false);
+        input.setInputType(text | InputType.TYPE_TEXT_FLAG_MULTI_LINE); // длинный вопрос переносится по строкам в любом случае
+        if (sends) input.setRawInputType(text);                         // а клавиатура вместо переноса покажет отправку
+        input.setImeOptions(sends ? EditorInfo.IME_ACTION_SEND : EditorInfo.IME_ACTION_UNSPECIFIED);
+        input.setMaxLines(7);
+    }
 
     private void send() {
         if (engine.busy()) {
@@ -255,7 +273,7 @@ public final class MainActivity extends Activity implements Engine.Watcher, Rows
         messages = base.messages(chat);
         openedLive = null;
         live = Collections.emptyList();
-        engine.ask(chat, thinks());
+        engine.ask(chat, depth());
         Keeper.start(this);
         refresh();
         list.setSelection(rows.getCount() - 1);
@@ -351,7 +369,7 @@ public final class MainActivity extends Activity implements Engine.Watcher, Rows
             all.addAll(live = next);
             int s = engine.state();
             if (s != Engine.WRITING) part = engine.percent() / 100f;
-            wait = s == Engine.LOADING ? "Загружаю модель" : s == Engine.RECALLING ? "Перечитываю разговор" : s == Engine.READING ? "Читаю вопрос" : "";
+            wait = s == Engine.LOADING ? "Загружаю модель" : s == Engine.RECALLING ? "Перечитываю разговор" : s == Engine.READING ? "Читаю вопрос" : Engine.prefs(this).getBoolean("numbers", true) ? engine.numbers() : "";
             all.add(new Row(Row.WAIT, "", ""));
         } else if (!messages.isEmpty() && messages.get(messages.size() - 1).user) { // вопрос без ответа: остановили или что-то случилось
             Row r = new Row(Row.FOOT, "", "");
@@ -361,6 +379,7 @@ public final class MainActivity extends Activity implements Engine.Watcher, Rows
             all.add(r);
         }
         rows.show(all, wait, part, now == null ? -1 : now.words);
+        list.setKeepScreenOn(now != null && Engine.prefs(this).getBoolean("awake", false));
         String error = engine.error();
         boolean none = all.isEmpty();
         hello.setVisibility(none ? View.VISIBLE : View.GONE);
@@ -447,5 +466,5 @@ public final class MainActivity extends Activity implements Engine.Watcher, Rows
         }).show();
     }
 
-    @Override public void options() { Options.show(this, look, engine); }
+    @Override public void options() { side.close(this); startActivity(new Intent(this, Options.class)); }
 }
