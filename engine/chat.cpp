@@ -5,10 +5,12 @@
 static constexpr int RESERVE = 64; // столько слов разговора оставляем на ответ, иначе вопрос не берём
 static constexpr int AHEAD = 900, SIP = 64; // сколько слов недописанного вопроса читать заранее (больше нельзя будет отменить) и сколько за раз
 
-Chat::Chat(Model & model, const Vocab & vocab) : m(model), v(vocab) {
+static uint64_t dice() {
     std::random_device d;
-    random = ((uint64_t) d() << 32 | d()) | 1;
+    return (uint64_t) d() << 32 | d();
 }
+
+Chat::Chat(Model & model, const Vocab & vocab) : m(model), v(vocab), picker(dice()) {}
 
 // ---- сборка разговора ----
 
@@ -42,10 +44,11 @@ void Chat::start(const std::string & system, int think, const std::string & cach
     char name[40];
     snprintf(name, sizeof(name), "/start-%016llx.kv", (unsigned long long) h);
     std::vector<int32_t> note;
-    if (m.restore(cache + name, note)) { todo.clear(); return; }
-    m.eval(todo.data(), todo.size(), false);
+    const bool known = m.restore(cache + name, note);
+    if (!known) { m.eval(todo.data(), todo.size(), false); }
     todo.clear();
-    m.save(cache + name, {});
+    m.pin(); // указания не забываются, каким бы длинным ни стал разговор
+    if (!known) { m.save(cache + name, {}); }
 }
 
 void Chat::add(bool user, const std::string & text) {
@@ -117,11 +120,27 @@ static bool begins(const std::vector<int32_t> & a, const std::vector<int32_t> & 
     return a.size() >= with.size() && std::equal(with.begin(), with.end(), a.begin());
 }
 
-bool Chat::draft(const std::string & text, int think) {
+int Chat::room(const Settings & s) const { return m.limit() - (s.endless ? m.kept() : m.length()); }
+
+// Перечитываем разговор, который весь в память уже не поместится: читать то, что сразу забудется, незачем.
+// Начинаем с того вопроса, от которого до конца останется не больше most слов
+void Chat::shorten(int most) {
+    if ((int) todo.size() <= most) { return; }
+    auto from = std::find(todo.end() - most, todo.end(), (int32_t) Vocab::USER);
+    if (from == todo.end()) { // последний ответ сам длиннее: остаётся его конец
+        from = todo.end() - most;
+        from[0] = Vocab::MODEL;
+        from[1] = Vocab::TEXT;
+    }
+    todo.erase(todo.begin(), from);
+}
+
+bool Chat::draft(const std::string & text, const Settings & s) {
     if (base.length < 0) {
+        if (s.endless && (int) todo.size() + AHEAD > room(s)) { shorten(room(s)/2); }
         if (todo.size() > 8) { // разговор приходится перечитывать: сначала он сам
             const int k = std::min<int>(SIP, todo.size());
-            if (m.length() + (int) todo.size() + RESERVE > m.limit()) { return false; }
+            if ((int) todo.size() + RESERVE > room(s)) { return false; }
             m.eval(todo.data(), k, false);
             todo.erase(todo.begin(), todo.begin() + k);
             return true;
@@ -132,14 +151,14 @@ bool Chat::draft(const std::string & text, int think) {
     // последнее слово ещё могут дописать или исправить
     size_t n = text.find_last_of(" \n");
     while (n != std::string::npos && n > 0 && (text[n - 1] == ' ' || text[n - 1] == '\n')) { --n; }
-    const std::vector<int32_t> want = question(base, n == std::string::npos ? "" : text.substr(0, n), think, false);
+    const std::vector<int32_t> want = question(base, n == std::string::npos ? "" : text.substr(0, n), s.think, false);
     if (!begins(want, ahead)) {
         if (begins(ahead, want)) { return false; } // стёрли последние слова: возможно, наберут их снова
         if (!m.rewind(base.length, base.conv)) { return false; }
         ahead.clear();
     }
     const int left = std::min<int>(want.size(), AHEAD) - (int) ahead.size(), k = std::min(left, SIP);
-    if (k <= 0 || m.length() + left + RESERVE > m.limit()) { return false; }
+    if (k <= 0 || left + RESERVE > room(s)) { return false; }
     m.eval(want.data() + ahead.size(), k, false);
     ahead.insert(ahead.end(), want.begin() + ahead.size(), want.begin() + ahead.size() + k);
     return left > k;
@@ -159,24 +178,6 @@ const float * Chat::read(const Listener & on, bool & go) {
     }
     todo.erase(todo.begin(), todo.begin() + std::min(i, n));
     return go ? l : nullptr;
-}
-
-// Случайный выбор среди вероятных: самые вероятные слова, вместе набирающие долю top_p
-int32_t Chat::choose(const float * l, const Settings & s) {
-    float peak = -INFINITY;
-    for (int i = 0; i < n2::VOCAB; ++i) { peak = std::max(peak, l[i]); }
-    const float t = std::max(s.temperature, 1e-3f), low = peak - 12*t; // менее вероятных в e^12 раз не рассматриваем
-    std::vector<std::pair<float, int32_t>> c;
-    for (int i = 0; i < n2::VOCAB; ++i) { if (l[i] >= low) { c.push_back({ l[i], i }); } }
-    std::sort(c.begin(), c.end(), [](const auto & a, const auto & b) { return a.first > b.first; });
-    float total = 0, sum = 0;
-    for (auto & p : c) { total += p.first = expf((p.first - peak)/t); }
-    size_t n = 0;
-    while (n < c.size() && sum < s.top_p*total) { sum += c[n++].first; }
-    random ^= random << 13; random ^= random >> 7; random ^= random << 17;
-    float r = (random >> 40)/(float) (1 << 24)*sum;
-    for (size_t i = 0; i < n; ++i) { if ((r -= c[i].first) < 0) { return c[i].second; } }
-    return c[0].second;
 }
 
 // Хвост ответа повторяет сам себя: один и тот же отрывок до 60 слов не меньше четырёх раз подряд, всего от 160 слов
@@ -211,10 +212,16 @@ static int patience(int think, int left) { return std::min(think <= 20 ? 500 : t
 Chat::Result Chat::ask(const std::string & text, const Settings & s, const Listener & on) {
     Result r;
     const double t0 = now_s();
-    if (base.length < 0) { base = here(); ahead.clear(); }
+    const bool fresh = base.length < 0;
+    if (fresh) { base = here(); ahead.clear(); }
     std::vector<int32_t> want = question(base, text, s.think, true);
+    if (fresh && s.endless && (int) want.size() + RESERVE > room(s)) {
+        shorten(room(s)/2);
+        base.todo = todo;
+        want = question(base, text, s.think, true);
+    }
     r.read = want.size();
-    if (base.length + r.read + RESERVE > m.limit()) {
+    if (r.read + RESERVE > m.limit() - (s.endless ? m.kept() : base.length)) {
         forget();
         r.end = FULL;
         return r;
@@ -238,7 +245,9 @@ Chat::Result Chat::ask(const std::string & text, const Settings & s, const Liste
     Kind kind = ANSWER;
     std::string piece;
     std::vector<int32_t> words;
-    const int enough = patience(s.think, m.limit() - m.length());
+    // Сколько слов поместится в ответ. Начало разговора забыть можно, а вопрос, на который отвечаем, - нет
+    const int left = room(s) - (s.endless ? r.read : 0), enough = patience(s.think, left);
+    picker.begin(s.taste);
     m.more = true;
     const auto flush = [&](bool all) {
         const size_t n = all ? piece.size() : whole(piece);
@@ -248,19 +257,21 @@ Chat::Result Chat::ask(const std::string & text, const Settings & s, const Liste
         return ok;
     };
     while (true) {
-        const int32_t id = choose(l, s);
+        const int32_t id = picker.pick(l, n2::VOCAB, s.taste, words);
         if (id == Vocab::STOP) { todo = { id }; break; }
         ++r.words;
         if (id >= Vocab::WORDS) { // служебный знак: началась или кончилась часть ответа
             go = flush(true);
+            const Kind was = kind;
             if (id == Vocab::THINK) { kind = THOUGHT; } else if (id == Vocab::TEXT) { kind = ANSWER; }
+            if (kind != was) { words.clear(); } // ответ волен повторять слова размышлений
         } else {
             v.append(id, piece);
             words.push_back(id);
             go = flush(false);
         }
         const bool loop = words.size() % 16 == 0 && looping(words);
-        if (go && kind == THOUGHT && (loop || (int) words.size() >= enough) && m.length() + 100 < m.limit()) {
+        if (go && kind == THOUGHT && (loop || (int) words.size() >= enough) && left - r.words > 100) {
             // Хватит думать или мысль пошла по кругу: просим подвести итог теми же словами, что и программа создателей модели
             piece.resize(whole(piece));
             piece += "…";
@@ -276,8 +287,9 @@ Chat::Result Chat::ask(const std::string & text, const Settings & s, const Liste
             }
         }
         if (!go)                                                { r.end = STOPPED; }
-        else if (m.length() + 4 > m.limit())                    { r.end = FULL; }
+        else if (r.words + 20 > left)                           { r.end = FULL; } // ещё место для просьбы подвести итог и для конца сообщения
         else if (loop)                                          { r.end = LOOP; }
+        else if (s.most && kind == ANSWER && (int) words.size() >= s.most) { r.end = LONG; }
         if (r.end != DONE) { // обрываем сами: дописываем конец сообщения, чтобы следующий вопрос начался правильно
             todo = { id };
             if (id != Vocab::END) { todo.push_back(Vocab::END); }

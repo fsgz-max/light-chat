@@ -20,8 +20,8 @@ final class Engine {
     interface Watcher { void onEngine(); }
 
     static final int CLOSED = 0, LOADING = 1, READY = 2, RECALLING = 3, READING = 4, WRITING = 5;
-    private static final int CTX = 16384;                    // сколько слов помещается в разговор
-    private static final long KEEP_BYTES = 600L << 20;       // сколько места отводим под сохранённые состояния разговоров
+    private static final long KEEP_BYTES = 600L << 20;       // сколько места самое меньшее отводим под сохранённые состояния разговоров
+    private static final int WORD_BYTES = 17 << 10;          // столько занимает в памяти и на диске каждое слово разговора, кроме последней тысячи
     private static final long IDLE_MS = 8_000;               // через сколько после сворачивания освобождать память: через 10 с система замораживает приложение вместе с ней
 
     private static Engine one;
@@ -54,12 +54,14 @@ final class Engine {
     private long inChat = NONE, inLast, inBefore = -1;       // какой разговор модель помнит (0 - новый), до какого сообщения и до какого может отступить
     private boolean dirty;                                   // состояние новее того, что на диске
     private int inThink;                                     // с какой глубиной размышлений начат новый разговор
+    private String inOrders = "", with = "";                 // с какими указаниями; с какими настройками загружена модель
     private static final long NONE = -1;
 
     private Engine(Context c) {
         app = c;
         base = Base.get(c);
         prefs = prefs(c);
+        if (prefs.contains("mood")) prefs.edit().putInt(Knob.TEMPERATURE.key, prefs.getInt("mood", 6) * 10).remove("mood").apply(); // так температуру хранила версия 1.1
         heat = new Heat(app);
         states = new File(c.getNoBackupFilesDir(), "states");
         cache = new File(c.getNoBackupFilesDir(), "start");
@@ -101,7 +103,7 @@ final class Engine {
     void warm() {
         synchronized (this) { screens++; }
         work.removeCallbacks(sleep);
-        work.post(() -> { try { open(); } catch (Exception e) { fail(e); } });
+        work.post(() -> { try { if (model(app).canRead()) open(); } catch (Exception e) { fail(e); } }); // а модели может ещё не быть: её предложит скачать начальный экран
     }
 
     /** Вопрос набирают: модель тем временем читает его начало, и после отправки ответ пойдёт почти сразу */
@@ -151,11 +153,26 @@ final class Engine {
         synchronized (this) { if (handle != 0) Core.stop(handle); }
     }
 
-    /** Память или указания изменились: загрузить модель заново с новыми настройками */
-    void reload() { work.post(() -> { close(); try { open(); } catch (Exception e) { fail(e); } }); }
+    /** Настройки могли измениться. Для некоторых модель нужно загрузить заново, а новый, ещё не отправленный разговор - начать с новыми указаниями */
+    void settle() {
+        work.post(() -> {
+            if (handle != 0 && !with.equals(needs())) reload();
+            if (inChat == 0 && !inOrders.equals(instructions(prefs))) inChat = NONE;
+        });
+    }
 
-    /** Указания изменились: начатый, но ещё не отправленный новый разговор начать заново */
-    void restart() { work.post(() -> { if (inChat == 0) inChat = NONE; }); }
+    /** Файл модели появился */
+    void arrived() { work.post(this::reload); }
+
+    private void reload() {
+        close();
+        try { open(); } catch (Exception e) { fail(e); }
+    }
+
+    /** Настройки, которые действуют только с загрузки */
+    private String needs() { return prefs.getInt("memory", 0) + " " + context() + " " + prefs.getBoolean("gpu", true); }
+
+    private int context() { return prefs.getInt("context", Tuning.CONTEXT); }
 
     /** Сколько места занимают сохранённые состояния разговоров */
     long saved() {
@@ -203,6 +220,7 @@ final class Engine {
             if (edited != 0 && inChat == id && inLast >= edited) keep(); // передумают менять - прежний ответ не придётся перечитывать
             recall(id, all.isEmpty() ? 0 : all.get(all.size() - 1).id, all, think);
             Core.effort(handle, 4, true, 600); // спешить некуда: вопрос ещё не дописан
+            tune();
             if (Core.draft(handle, bytes(text.stripLeading()), think)) work.post(ahead); // понемногу: если нажмут «Отправить», ждать недолго
         } catch (Exception e) {
             fail(e);
@@ -244,7 +262,8 @@ final class Engine {
         set(LOADING);
         trim(cache.listFiles((d, n) -> n.startsWith("start-")), KEEP_BYTES / 6); // начало разговора своё у каждых указаний и глубины размышлений
         int mb = megabytes();
-        handle = Core.open(model(app).getPath(), cache.getPath(), CTX, mb, cores(), prefs.getBoolean("gpu", true));
+        with = needs();
+        handle = Core.open(model(app).getPath(), cache.getPath(), context(), mb, cores(), prefs.getBoolean("gpu", true));
         synchronized (this) { budget = mb; }
         inChat = NONE;
         set(READY);
@@ -266,7 +285,7 @@ final class Engine {
         if (set != 0) return set;
         ActivityManager.MemoryInfo m = new ActivityManager.MemoryInfo();
         app.getSystemService(ActivityManager.class).getMemoryInfo(m);
-        long free = (m.availMem >> 20) - 2048 - 800; // 800 МБ - остальные матрицы и память разговора
+        long free = (m.availMem >> 20) - 2048 - 520 - ((long) context() * WORD_BYTES >> 20); // 520 МБ - остальные матрицы, а дальше память разговора
         return (int) Math.max(1024, Math.min(3072, free / 256 * 256));
     }
 
@@ -302,7 +321,13 @@ final class Engine {
         dirty = false;
         for (File f : files()) if (f.getName().startsWith(inChat + "-")) f.delete();
         Core.save(handle, file(inChat, inLast).getPath());
-        trim(files(), KEEP_BYTES);
+        trim(files(), Math.max(KEEP_BYTES, 2 * ((100L << 20) + (long) context() * WORD_BYTES))); // хотя бы два самых длинных разговора
+    }
+
+    /** Передать движку настройки модели */
+    private void tune() {
+        Core.tune(handle, Knob.TEMPERATURE.of(prefs), Knob.TOP_K.stored(prefs), Knob.TOP_P.of(prefs), Knob.MIN_P.of(prefs), Knob.REPEAT.of(prefs), Knob.FREQUENCY.of(prefs),
+                Knob.PRESENCE.of(prefs), prefs.getInt("window", Tuning.WINDOW), prefs.getInt("seed", 0), prefs.getInt("most", 0), prefs.getBoolean("endless", true));
     }
 
     /** Оставить самые новые из файлов, сколько поместится */
@@ -329,7 +354,8 @@ final class Engine {
         dirty = false;
         if (last != 0 && Core.load(handle, file(id, last).getPath())) return;
         inThink = think;
-        Core.start(handle, bytes(instructions(prefs)), think);
+        inOrders = instructions(prefs);
+        Core.start(handle, bytes(inOrders), think);
         for (Base.Message m : old) Core.add(handle, m.user, bytes(m.text));
     }
 
@@ -348,6 +374,7 @@ final class Engine {
             StringBuilder text = new StringBuilder(), thought = new StringBuilder();
             long[] saved = { System.currentTimeMillis(), System.currentTimeMillis() }; // когда сохраняли написанное и когда смотрели на нагрев
             heat.care(handle, prefs, true);
+            tune();
             Core.Sink sink = (kind, b) -> {
                 String s = new String(b, StandardCharsets.UTF_8);
                 boolean first = kind != Core.PROGRESS && out.words == 0;
@@ -373,12 +400,13 @@ final class Engine {
                     base.put(id, out);
                 }
             };
-            int[] r = stopped ? new int[] { Core.STOPPED, 0, 0, 0, 0 } : Core.ask(handle, bytes(question.text), think, prefs.getInt("mood", 6) / 10f, sink);
+            int[] r = stopped ? new int[] { Core.STOPPED, 0, 0, 0, 0 } : Core.ask(handle, bytes(question.text), think, sink);
             out.end = r[0]; out.words = r[2]; out.first = r[3]; out.millis = r[4];
             if (out.words > 0) base.put(id, out); // остановили до первого слова - вопрос остаётся без ответа
             if (out.end == Core.FULL && out.words == 0) { inChat = NONE; } else { inBefore = last; inLast = out.id != 0 ? out.id : question.id; dirty = out.id != 0; }
             synchronized (this) {
-                if (out.end == Core.FULL) error = "Разговор больше не помещается в память модели. Начните новый.";
+                if (out.end == Core.FULL) error = prefs.getBoolean("endless", true) ? "Ответ вместе с вопросом не помещается в память модели. Увеличьте контекст в её настройках."
+                        : "Разговор больше не помещается в память модели. Начните новый или увеличьте контекст в её настройках.";
                 reply = null;
                 state = READY;
             }

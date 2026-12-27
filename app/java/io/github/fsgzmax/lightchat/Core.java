@@ -9,7 +9,7 @@ final class Core {
     /** Куда движок отдаёт куски текста. Вызывается из потока движка */
     interface Sink { void put(int kind, byte[] text); }
     static final int ANSWER = 0, THOUGHT = 1, PROGRESS = 2;
-    static final int DONE = 0, STOPPED = 1, FULL = 2, LOOP = 3;
+    static final int DONE = 0, STOPPED = 1, FULL = 2, LOOP = 3, LONG = 4;
 
     static native long open(String model, String cache, int ctx, int megabytes, int[] cores, boolean gpu) throws IOException;
     static native void close(long h);
@@ -17,8 +17,10 @@ final class Core {
     static native void start(long h, byte[] system, int think) throws IOException;
     /** Напомнить прошлое сообщение */
     static native void add(long h, boolean user, byte[] text);
+    /** Как писать следующие ответы. Что значит каждое число, сказано в {@link Knob} и {@link Tuning}; endless - забывать начало, когда память кончится */
+    static native void tune(long h, float temperature, int topK, float topP, float minP, float repeat, float frequency, float presence, int window, long seed, int most, boolean endless);
     /** { чем кончилось, прочитано слов, написано слов, мс до первого слова, мс на ответ } */
-    static native int[] ask(long h, byte[] question, int think, float temperature, Sink sink) throws IOException;
+    static native int[] ask(long h, byte[] question, int think, Sink sink) throws IOException;
     static native void stop(long h);
     /** Сколько сил тратить: ядер (0 - все), засыпать ли им без работы, темп видеоядра в микросекундах (0 - как можно быстрее). Можно менять посреди ответа */
     static native void effort(long h, int cores, boolean calm, int pace);

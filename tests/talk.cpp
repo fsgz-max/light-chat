@@ -1,10 +1,11 @@
 // Разговор в терминале. Строка на входе - вопрос. Команды:
 //   /new - новый разговор      /think 20|45|80, /fast - думать перед ответом (и сколько) или нет      /greedy - без случайности, для сравнений
 //   /undo - забыть последний вопрос с ответом      /save файл, /load файл - состояние разговора
+//   /set имя число - настройка: temperature, top_k, top_p, min_p, repeat, frequency, presence, window, seed, most, endless
 //   /type текст - прочитать вопрос, будто его набирают      /file файл - вопрос из файла
 //   /q текст, /say текст - напомнить прошлый вопрос и прошлый ответ
 // LIMIT=n обрывает ответы после n кусков текста, PRELOAD=1 сразу занимает всю память экспертами, EFFORT=4:1:600 - беречь телефон:
-// сколько ядер, засыпать ли без работы, темп видеоядра
+// сколько ядер, засыпать ли без работы, темп видеоядра. CTX=4096 - сколько слов разговора помнить
 #include "chat.h"
 #include <cstdio>
 #include <iostream>
@@ -15,7 +16,7 @@ int main(int argc, char ** argv) {
         return 1;
     }
     Config c;
-    c.ctx = 16384;
+    c.ctx = getenv("CTX") ? atoi(getenv("CTX")) : 16384;
     c.ring = 2048;
     c.budget = (size_t) atoi(argv[3]) << 20;
     c.gpu = atoi(argv[4]);
@@ -44,7 +45,7 @@ int main(int argc, char ** argv) {
             m.effort({cores, calm != 0, pace});
         }
         Chat::Settings s;
-        s.temperature = atof(argv[6]);
+        s.taste.temperature = atof(argv[6]);
         fprintf(stderr, "загрузка %.2f с\n", now_s() - t);
         t = now_s();
         chat.start("", false, argv[2]);
@@ -79,7 +80,27 @@ int main(int argc, char ** argv) {
                 continue;
             }
             if (q == "/greedy") {
-                s.temperature = 0;
+                s.taste.temperature = 0;
+                continue;
+            }
+            if (q.rfind("/set ", 0) == 0) {
+                char name[32];
+                double x = 0;
+                sscanf(q.c_str() + 5, "%31s %lf", name, &x);
+                const std::string n = name;
+                Taste & a = s.taste;
+                if (n == "temperature") { a.temperature = x; }
+                else if (n == "top_k") { a.top_k = x; }
+                else if (n == "top_p") { a.top_p = x; }
+                else if (n == "min_p") { a.min_p = x; }
+                else if (n == "repeat") { a.repeat = x; }
+                else if (n == "frequency") { a.frequency = x; }
+                else if (n == "presence") { a.presence = x; }
+                else if (n == "window") { a.window = x; }
+                else if (n == "seed") { a.seed = x; }
+                else if (n == "most") { s.most = x; }
+                else if (n == "endless") { s.endless = x != 0; }
+                else { fprintf(stderr, "[нет такой настройки: %s]\n", name); }
                 continue;
             }
             if (q.rfind("/type ", 0) == 0) {
@@ -93,7 +114,7 @@ int main(int argc, char ** argv) {
                     if (x[i - 1] != ' ' && i != x.size()) {
                         continue;
                     }
-                    while (chat.draft(x.substr(0, i), s.think)) {
+                    while (chat.draft(x.substr(0, i), s)) {
                         ++calls;
                     }
                     ++calls;
@@ -134,7 +155,7 @@ int main(int argc, char ** argv) {
                 }
                 return ++n < limit;
             });
-            static const char * how[] = {"закончил", "остановлен", "нет места", "зациклился"};
+            static const char * how[] = {"закончил", "остановлен", "нет места", "зациклился", "заданная длина"};
             printf("\n");
             fflush(stdout);
             fprintf(stderr, "[%s: прочитано %d, первое слово через %.2f с, слов %d, %.2f слов/с, всего %d]\n", how[r.end], r.read, r.first, r.words,

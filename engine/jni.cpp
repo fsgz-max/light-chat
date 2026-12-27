@@ -8,6 +8,7 @@ struct Session {
     Model model;
     Vocab vocab;
     std::unique_ptr<Chat> chat;
+    Chat::Settings set;
     std::string cache;            // папка для начала разговора и списка нужных экспертов
     std::atomic<bool> stop { false };
 
@@ -98,17 +99,24 @@ FN(void, start)(JNIEnv * env, jclass, jlong h, jbyteArray system, jint think) {
 
 FN(void, add)(JNIEnv * env, jclass, jlong h, jboolean user, jbyteArray t) { ((Session *) h)->chat->add(user, text(env, t)); }
 
+// Как писать следующие ответы (что значит каждое число, сказано в chat.h и pick.h)
+FN(void, tune)(JNIEnv *, jclass, jlong h, jfloat temperature, jint top_k, jfloat top_p, jfloat min_p,
+               jfloat repeat, jfloat frequency, jfloat presence, jint window, jlong seed, jint most, jboolean endless) {
+    Chat::Settings & s = ((Session *) h)->set;
+    s.taste   = { temperature, top_k, top_p, min_p, repeat, frequency, presence, window, (uint64_t) seed };
+    s.most    = most;
+    s.endless = endless;
+}
+
 // Ответ: { чем кончилось, прочитано слов, написано слов, мс до первого слова, мс на ответ }
-FN(jintArray, ask)(JNIEnv * env, jclass, jlong h, jbyteArray question, jint think, jfloat temperature, jobject sink) {
+FN(jintArray, ask)(JNIEnv * env, jclass, jlong h, jbyteArray question, jint think, jobject sink) {
     Session & s = *(Session *) h;
     const jmethodID put = env->GetMethodID(env->GetObjectClass(sink), "put", "(I[B)V");
     return guard(env, [&]() -> jintArray {
         s.stop = false;
         s.model.take_cores();
-        Chat::Settings set;
-        set.think       = think;
-        set.temperature = temperature;
-        const Chat::Result r = s.chat->ask(text(env, question), set, [&](Chat::Kind kind, const std::string & t) {
+        s.set.think = think;
+        const Chat::Result r = s.chat->ask(text(env, question), s.set, [&](Chat::Kind kind, const std::string & t) {
             jbyteArray a = env->NewByteArray(t.size());
             env->SetByteArrayRegion(a, 0, t.size(), (const jbyte *) t.data());
             env->CallVoidMethod(sink, put, (jint) kind, a);
@@ -127,7 +135,8 @@ FN(jboolean, draft)(JNIEnv * env, jclass, jlong h, jbyteArray t, jint think) {
     Session & s = *(Session *) h;
     return guard(env, [&]() -> jboolean {
         s.model.take_cores();
-        return s.chat->draft(text(env, t), think);
+        s.set.think = think;
+        return s.chat->draft(text(env, t), s.set);
     });
 }
 

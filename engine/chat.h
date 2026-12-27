@@ -1,15 +1,20 @@
 // Разговор с моделью: собирает из сообщений слова для неё, а из её слов - текст ответа
 #pragma once
 #include "model.h"
+#include "pick.h"
 #include "vocab.h"
 #include <functional>
 
 class Chat {
 public:
     enum Kind { ANSWER, THOUGHT, PROGRESS }; // PROGRESS: text - сколько процентов прочитано
-    enum End  { DONE, STOPPED, FULL, LOOP }; // сам закончил; остановили; кончилась память разговора; зациклился
-    // think - сколько размышлять перед ответом, в сотых: 0 - отвечать сразу; уровни создателей модели - 20, 45 и 80, у каждого свой предел
-    struct Settings { int think = 0; float temperature = 0.6f, top_p = 0.95f; };
+    enum End  { DONE, STOPPED, FULL, LOOP, LONG }; // сам закончил; остановили; кончилась память разговора; зациклился; дошёл до заданной длины
+    struct Settings {
+        int   think   = 0;    // сколько размышлять перед ответом, в сотых: 0 - отвечать сразу; уровни создателей модели - 20, 45 и 80, у каждого свой предел
+        int   most    = 0;    // самый длинный ответ, слов; 0 - любой
+        bool  endless = true; // когда память разговора кончится, забывать его начало; иначе остановиться
+        Taste taste;          // как выбирать слова
+    };
     struct Result   { End end = DONE; int read = 0, words = 0; double first = 0, seconds = 0; }; // first - секунд до первого слова
     // Получает текст целыми знаками UTF-8. Вернуть false - остановить
     using Listener = std::function<bool(Kind kind, const std::string & text)>;
@@ -23,7 +28,7 @@ public:
     Result ask(const std::string & question, const Settings & s, const Listener & on);
     // Вопрос ещё набирают: прочитать его готовое начало, чтобы после отправки ответ пошёл почти сразу.
     // За один вызов читает немного; true - осталось что читать
-    bool draft(const std::string & text, int think);
+    bool draft(const std::string & text, const Settings & s);
     bool undo();              // забыть последний вопрос и ответ на него
     bool save(const std::string & file);
     bool load(const std::string & file);
@@ -38,7 +43,7 @@ private:
     Mark mark;                  // перед последним вопросом
     Mark base;                  // перед вопросом, который набирают
     std::vector<int32_t> ahead; // что от него уже прочитано
-    uint64_t random;
+    Picker picker;
 
     void    say(int32_t who, const std::string & text);
     void    effort(int think);
@@ -46,6 +51,7 @@ private:
     bool    back(const Mark & to);
     std::vector<int32_t> question(const Mark & from, const std::string & text, int think, bool whole);
     void    forget();           // забыть недописанный вопрос
-    int32_t choose(const float * l, const Settings & s);
+    int     room(const Settings & s) const; // сколько слов ещё можно прочесть и написать
+    void    shorten(int most);
     const float * read(const Listener & on, bool & go); // прочесть накопленное
 };

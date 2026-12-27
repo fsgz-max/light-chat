@@ -159,7 +159,7 @@ void Model::store_kv(const Layer & L, const Slot & S, int h, int T) {
         conv(hist, L.k_conv + h*HD*4, tap, tap ? 1.0f/3 : CONV_SCALE, nullptr, HD, k);
         history(V, KD, S.conv, KD, t, h*HD, hist);
         conv(hist, L.v_conv + h*HD*4, tap ? tap + 32 : nullptr, tap ? 1.0f/3 : CONV_SCALE, nullptr, HD, v);
-        const size_t at = (size_t) h*S.cap + (n_past + t) % S.cap;
+        const size_t at = (size_t) h*S.cap + cell(S, n_past + t, L.swa ? 0 : pinned);
         S.ks[at] = n2_quantize(k, S.k + at*HD, HD)*QK_CLIP/std::max(sqrtf(dot_f32(k, k, HD)), QK_CLIP);
         S.vs[at] = n2_quantize(v, S.v + at*HD, HD)*inv_rms(v, HD, EPS);
     }
@@ -182,12 +182,18 @@ static void dots(const int8_t * q, const int8_t * k, const float * ks, float sca
         const int32x4_t a = vpaddq_s32(one(k), one(k + HD)), b = vpaddq_s32(one(k + 2*HD), one(k + 3*HD));
         vst1q_f32(s + p, vmulq_f32(vcvtq_f32_s32(vpaddq_s32(a, b)), vmulq_n_f32(vld1q_f32(ks + p), scale)));
     }
-    for (; p < n; ++p, k += HD) { s[p] = (float) vaddvq_s32(one(k))*ks[p]*scale; }
+    for (; p < n; ++p, k += HD) { s[p] = (float) vaddvq_s32(one(k))*(ks[p]*scale); } // порядок умножений тот же, что выше: итог не зависит от того, как слова разбились на куски
 }
 
 void Model::attend(const Layer & L, const Slot & S, int h, int t, std::vector<float> & buf) {
-    const int pos = n_past + t, lo = L.swa ? std::max(0, pos - WINDOW + 1) : 0, n = pos - lo + 1;
-    const float tau = L.swa ? 1.0f : 1.0f + 0.1f*logf(std::max(1.0f, (pos + 1)/8192.0f));
+    // какие слова видно: первые fixed и все от lo до нынешнего
+    const int pos = n_past + t, fixed = L.swa ? 0 : pinned;
+    const int lo = L.swa ? std::max(0, pos - WINDOW + 1) : std::max(since, pos + 1 - (cfg.ctx - pinned)), n = fixed + pos - lo + 1;
+    const auto place = [&](int i, int & c) { // где лежит i-е из них и сколько следующих лежат подряд
+        c = cell(S, i < fixed ? i : lo + i - fixed, fixed);
+        return std::min({ 64, n - i, (i < fixed && lo > fixed ? fixed : S.cap) - c });
+    };
+    const float tau = L.swa ? 1.0f : 1.0f + 0.1f*logf(std::max(1.0f, n/8192.0f));
     if (buf.size() < (size_t) 3*(n + 8)) { buf.resize(3*(n + 1032)); }
     float  * s[3];
     int8_t   q8[3][HD];
@@ -227,8 +233,8 @@ void Model::attend(const Layer & L, const Slot & S, int h, int t, std::vector<fl
 
     // порциями, чтобы ключи и значения перечитывались из кэша, а не из памяти
     float part[64];
-    for (int i = 0; i < n; ) {
-        const int c = (lo + i) % S.cap, m = std::min({ 64, n - i, S.cap - c });
+    for (int i = 0, c; i < n; ) {
+        const int m = place(i, c);
         const size_t at = (size_t) h*S.cap + c;
         for (int j = 0; j < 3; ++j) {
             dots(q8[j], S.k + at*HD, S.ks + at, qs[j], m, part);
@@ -245,8 +251,8 @@ void Model::attend(const Layer & L, const Slot & S, int h, int t, std::vector<fl
         for (; i < n; ++i) { total[j] += s[j][i] = expf(s[j][i] - peak[j]); }
         total[j] += vaddvq_f32(sum);
     }
-    for (int i = 0; i < n; ) {
-        const int c = (lo + i) % S.cap, m = std::min({ 64, n - i, S.cap - c });
+    for (int i = 0, c; i < n; ) {
+        const int m = place(i, c);
         const size_t at = (size_t) h*S.cap + c;
         for (int j = 0; j < 3; ++j) {
             for (int e = 0; e < m; ++e) {
@@ -404,7 +410,6 @@ const float * Model::eval(const int32_t * tokens, int n, bool need_logits) {
     const bool few = use_gpu && n <= FEW;
     while (n > 0) {
         const int T = few ? 1 : std::min(n, cfg.batch);
-        if (n_past + T > cfg.ctx) { throw std::runtime_error("разговор не помещается в память"); }
         obey();
         gpu_on = use_gpu && T == 1 && gpu->begin(more || n > 1);
         pool.run(T, [&](int t, int) {
@@ -429,7 +434,8 @@ const float * Model::eval(const int32_t * tokens, int n, bool need_logits) {
         std::swap(cur, x18);
         for (int ip = 18; ip < LAYERS; ++ip) { layer(ip, ip, 0, T, blocks, ip == 18 ? x18 : cur, none); }
         n_past += T;
-        ring_from = std::max(ring_from, n_past - std::min(cfg.ring, cfg.ctx));
+        ring_from = std::max(ring_from, n_past - cfg.ring);
+        since     = std::max(since, n_past - (cfg.ctx + spare() - pinned)); // более давние уже стёрты новыми
         tokens += T; n -= T;
         if (need_logits && !n) { // оценки нужны только для последнего слова
             if (gpu_on) { gpu->soon(); }

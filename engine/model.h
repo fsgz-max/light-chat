@@ -20,9 +20,9 @@ struct Clock { // копит время этапа
 };
 
 struct Config {
-    int    ctx     = 4096;       // сколько слов помнит разговор
+    int    ctx     = 4096;       // сколько слов разговора модель помнит
     int    batch   = 256;        // сколько слов вопроса читать за раз
-    int    ring    = 1536;       // память слоёв с окном 1024: запас позволяет отменить последний ответ
+    int    ring    = 1536;       // память слоёв с окном 1024: запас позволяет отменить последний ответ. Такой же запас у остальных слоёв сверх ctx
     int    threads = 6;
     std::vector<int> cores;      // ядра для вычислений
     std::vector<int> io_cores;   // ядра для чтения с накопителя
@@ -39,8 +39,10 @@ public:
     // Прочитать n слов вслед за уже прочитанными. Возвращает оценки следующего слова (по номерам слов) или nullptr, если они не нужны
     const float * eval(const int32_t * tokens, int n, bool need_logits);
 
-    int  length() const { return n_past; }
-    int  limit()  const { return cfg.ctx; }
+    int  length() const { return n_past; }  // сколько слов прочитано с начала разговора
+    int  limit()  const { return cfg.ctx; } // сколько из них модель помнит: в более длинном разговоре забываются самые давние...
+    int  kept()   const { return pinned; }  // ...кроме первых: тех, что были прочитаны до вызова pin
+    void pin() { if (!since) { pinned = since = std::min(n_past, cfg.ctx/2); } }
     void clear();                // начать с пустого места
 
     // Состояние разговора: запись в файл и чтение обратно. note - любые числа, которые хранятся вместе с ним
@@ -107,6 +109,11 @@ private:
     std::vector<size_t>    chunk_bytes;
     int n_past = 0;
     int ring_from = 0; // с какого места слои с окном ещё помнят разговор
+    int pinned = 0, since = 0; // остальные помнят первые pinned слов и все от since
+    int spare() const { return cfg.ring - n2::WINDOW; }
+    // Где лежит слово p: первые fixed слов - каждое на своём месте, остальные по кругу
+    static int cell(const Slot & S, int p, int fixed) { return p < fixed ? p : fixed + (p - fixed) % (S.cap - fixed); }
+    template <typename F> bool walk(const Slot & S, int h, int fixed, int skip, int from, int to, F && f) const;
 
     NfTable  nf_tab;
     std::vector<uint32_t> table, tail_table; // полные таблицы решётчатого кода

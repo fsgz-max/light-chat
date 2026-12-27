@@ -1,8 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Разрешения на интернет нет намеренно: разговоры не покидают телефон -->
+<!-- Интернет нужен только для того, чтобы один раз скачать модель (Fetch.java). Разговоры не покидают телефон -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="io.github.fsgzmax.lightchat"
-    android:versionCode="2" android:versionName="1.1">
+    android:versionCode="3" android:versionName="1.2">
     <uses-sdk android:minSdkVersion="33" android:targetSdkVersion="36" />
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <application android:label="Лёгкий чат" android:icon="@mipmap/icon" android:theme="@style/App"
@@ -16,6 +18,8 @@
             </intent-filter>
         </activity>
         <activity android:name=".Options" android:exported="false" android:label="Настройки" android:windowSoftInputMode="adjustResize|stateHidden"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation" />
+        <activity android:name=".Tuning" android:exported="false" android:label="Настройки модели" android:windowSoftInputMode="adjustResize|stateHidden"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation" />
         <service android:name=".Keeper" android:exported="false" android:foregroundServiceType="specialUse">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Дописать ответ, если приложение свернули" />

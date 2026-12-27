@@ -225,7 +225,7 @@ final class Rows extends BaseAdapter {
 
     /** Итог под ответом: чем кончился и с какой скоростью писался */
     private String total(Base.Message m) {
-        String how = m.end == Core.STOPPED ? "Остановлен" : m.end == Core.FULL ? "Память разговора кончилась" : m.end == Core.LOOP ? "Модель начала повторяться, остановлено" : "";
+        String how = m.end == Core.STOPPED ? "Остановлен" : m.end == Core.FULL ? "Память разговора кончилась" : m.end == Core.LOOP ? "Модель начала повторяться, остановлено" : m.end == Core.LONG ? "Достигнут предел ответа" : "";
         if (m.millis <= 0 || m.words < 5 || !Engine.prefs(c).getBoolean("numbers", true)) return how;
         String speed = speed(m.words, m.millis);
         return how.isEmpty() ? speed : how + " · " + speed;

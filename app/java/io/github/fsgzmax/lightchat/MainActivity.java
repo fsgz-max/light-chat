@@ -44,8 +44,9 @@ public final class MainActivity extends Activity implements Engine.Watcher, Rows
     private Rows rows;
     private Side side;
     private ListView list;
-    private LinearLayout page, hello;
-    private TextView title, think, helloText;
+    private LinearLayout page;
+    private Hello hello;
+    private TextView title, think;
     private EditText input;
     private ImageView send;
     private final OnBackInvokedCallback back = () -> side.close(this);
@@ -129,16 +130,7 @@ public final class MainActivity extends Activity implements Engine.Watcher, Rows
         list.setClipToPadding(false);
         list.setPadding(0, 0, 0, look.dp(8));
         middle.addView(list, new FrameLayout.LayoutParams(FILL, FILL));
-        hello = new LinearLayout(this);
-        hello.setOrientation(LinearLayout.VERTICAL);
-        hello.setGravity(Gravity.CENTER);
-        hello.setPadding(look.dp(40), 0, look.dp(40), look.dp(40));
-        hello.addView(new Ring(this, look), new LinearLayout.LayoutParams(look.dp(84), look.dp(84)));
-        helloText = look.label(15, look.dim);
-        helloText.setGravity(Gravity.CENTER);
-        helloText.setLineSpacing(0, 1.25f);
-        helloText.setPadding(0, look.dp(22), 0, 0);
-        hello.addView(helloText);
+        hello = new Hello(this, look);
         middle.addView(hello, new FrameLayout.LayoutParams(FILL, FILL));
         page.addView(middle, new LinearLayout.LayoutParams(FILL, 0, 1));
 
@@ -251,6 +243,7 @@ public final class MainActivity extends Activity implements Engine.Watcher, Rows
         }
         String s = input.getText().toString().trim();
         if (s.isEmpty()) return;
+        if (!Engine.model(this).canRead()) { say("Сначала скачайте модель"); return; }
         if (chat == 0) {
             String name = s.replaceAll("\\s+", " ");
             chat = base.newChat(name.length() > 60 ? name.substring(0, 60).trim() + "…" : name);
@@ -383,8 +376,7 @@ public final class MainActivity extends Activity implements Engine.Watcher, Rows
         String error = engine.error();
         boolean none = all.isEmpty();
         hello.setVisibility(none ? View.VISIBLE : View.GONE);
-        if (!Engine.model(this).canRead()) helloText.setText("Файл модели не найден. Положите его сюда:\n" + Engine.model(this).getPath());
-        else helloText.setText(error != null ? error : "Модель работает прямо в телефоне.\nИнтернет ей не нужен.");
+        if (none) hello.show(error);
         if (error != null && !none && !engine.busy() && !error.equals(told)) { told = error; Toast.makeText(this, error, Toast.LENGTH_LONG).show(); }
         if (error == null) told = null;
         buttons();

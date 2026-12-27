@@ -199,7 +199,7 @@ void Model::load(const std::string & path, const Config & c) {
     slots.resize(SLOTS);
     for (int s = 0; s < SLOTS; ++s) {
         Slot & S = slots[s];
-        S.cap = layers[layer_of(s)].swa ? std::min(cfg.ring, cfg.ctx) : cfg.ctx;
+        S.cap = layers[layer_of(s)].swa ? cfg.ring : cfg.ctx + spare();
         const size_t kv = (size_t) KV*S.cap*HD, sc = (size_t) KV*S.cap*4, cs = 3*CONV*4;
         const size_t n  = 2*kv + 2*sc + cs + 256;
         uint8_t * p = map_memory(n); // память занимается по мере роста разговора
@@ -214,7 +214,7 @@ void Model::load(const std::string & path, const Config & c) {
 
 void Model::clear() {
     for (Slot & S : slots) { memset(S.conv, 0, 3*CONV*4); } // иначе первые слова увидят хвост прошлого разговора
-    n_past = ring_from = 0;
+    n_past = ring_from = pinned = since = 0;
 }
 
 std::vector<float> Model::conv_state() const {
@@ -225,15 +225,31 @@ std::vector<float> Model::conv_state() const {
 
 bool Model::rewind(int length, const std::vector<float> & conv) {
     if (length > n_past || length < 0 || (length && conv.size() != (size_t) SLOTS*3*CONV)) { return false; }
-    // слои с окном помнят последние ring слов: всё окно до места возврата должно быть ещё цело
-    if (length && std::max(0, length - WINDOW + 1) < std::max(ring_from, n_past - std::min(cfg.ring, cfg.ctx))) { return false; }
+    // слои с окном помнят последние ring слов: всё окно до места возврата должно быть ещё цело. А остальные помнят больше, но и они не всё
+    if (length && std::max(0, length - WINDOW + 1) < ring_from) { return false; }
+    if (length && (length < pinned || (since > pinned && length - since < WINDOW))) { return false; }
     if (!length) { clear(); return true; }
     for (int s = 0; s < SLOTS; ++s) { memcpy(slots[s].conv, conv.data() + (size_t) s*3*CONV, 3*CONV*4); }
     n_past = length;
     return true;
 }
 
-static constexpr uint32_t STATE_MAGIC = 0x4B32534E, STATE_VERSION = 1; // «N2SK»
+static constexpr uint32_t STATE_MAGIC = 0x4B32534E, STATE_VERSION = 2; // «N2SK»
+
+// Память одной головы о словах от from до to в том порядке, в каком она лежит в файле: ключи, значения и их множители.
+// f получает куски, идущие подряд. Перед from в файле могут быть ещё skip слов, которые здесь не нужны: о них f узнаёт по пустому адресу
+template <typename F> bool Model::walk(const Slot & S, int h, int fixed, int skip, int from, int to, F && f) const {
+    const auto all = [&](void * base, size_t size) {
+        if (skip && !f(nullptr, skip*size)) { return false; }
+        for (int p = from; p < to; ) {
+            const int c = cell(S, p, fixed), n = std::min(to - p, (p < fixed ? fixed : S.cap) - c);
+            if (!f((char *) base + ((size_t) h*S.cap + c)*size, n*size)) { return false; }
+            p += n;
+        }
+        return true;
+    };
+    return all(S.k, HD) && all(S.v, HD) && all(S.ks, 4) && all(S.vs, 4);
+}
 
 bool Model::save(const std::string & name, const std::vector<int32_t> & note) const {
     const std::string tmp_name = name + ".tmp";
@@ -241,20 +257,16 @@ bool Model::save(const std::string & name, const std::vector<int32_t> & note) co
     if (!f) { return false; }
     std::vector<char> buf(1 << 20);
     setvbuf(f, buf.data(), _IOFBF, buf.size());
-    const uint32_t head[4] = { STATE_MAGIC, STATE_VERSION, (uint32_t) n_past, (uint32_t) note.size() };
-    bool ok = fwrite(head, sizeof(head), 1, f) == 1 && fwrite(note.data(), 4, note.size(), f) == note.size();
+    const int from = std::max(since, n_past - (cfg.ctx - pinned)); // более давнее уже не понадобится
+    const uint32_t head[6] = { STATE_MAGIC, STATE_VERSION, (uint32_t) n_past, (uint32_t) note.size(), (uint32_t) pinned, (uint32_t) from };
+    const auto put = [&](const void * p, size_t n) { return fwrite(p, 1, n, f) == n; };
+    bool ok = put(head, sizeof(head)) && put(note.data(), 4*note.size());
     for (int s = 0; s < SLOTS && ok; ++s) {
         const Slot & S = slots[s];
-        const int from = layers[layer_of(s)].swa ? std::max(0, n_past - WINDOW) : 0;
-        ok &= fwrite(S.conv, 3*CONV*4, 1, f) == 1;
+        ok &= put(S.conv, 3*CONV*4);
         for (int h = 0; h < KV && ok; ++h) {
-            for (int p = from; p < n_past && ok; ) { // непрерывные куски кольца
-                const int i = p % S.cap, n = std::min(n_past - p, S.cap - i);
-                const size_t at = (size_t) h*S.cap + i;
-                ok &= fwrite(S.k + at*HD, HD, n, f) == (size_t) n && fwrite(S.v + at*HD, HD, n, f) == (size_t) n;
-                ok &= fwrite(S.ks + at, 4, n, f) == (size_t) n && fwrite(S.vs + at, 4, n, f) == (size_t) n;
-                p += n;
-            }
+            if (layers[layer_of(s)].swa) { ok = walk(S, h, 0, 0, std::max(0, n_past - WINDOW), n_past, put); continue; }
+            ok = walk(S, h, pinned, 0, 0, pinned, put) && walk(S, h, pinned, 0, from, n_past, put);
         }
     }
     ok &= fclose(f) == 0;
@@ -266,22 +278,24 @@ bool Model::restore(const std::string & name, std::vector<int32_t> & note) {
     if (!f) { return false; }
     std::vector<char> buf(1 << 20);
     setvbuf(f, buf.data(), _IOFBF, buf.size());
-    uint32_t head[4];
-    bool ok = fread(head, sizeof(head), 1, f) == 1 && head[0] == STATE_MAGIC && head[1] == STATE_VERSION && head[2] < (uint32_t) cfg.ctx && head[3] < 1000000;
+    const auto get = [&](void * p, size_t n) { return p ? fread(p, 1, n, f) == n : fseeko(f, n, SEEK_CUR) == 0; };
+    uint32_t head[6] = { 0 };
+    bool ok = get(head, 16) && head[0] == STATE_MAGIC && head[2] < (1u << 30) && head[3] < 1000000;
+    const bool old = head[1] == 1; // версия 1 помнила разговор целиком, а память слоёв с окном записывала по кускам кольца
+    ok = ok && (old || (head[1] == STATE_VERSION && get(head + 4, 8)));
+    const int len = ok ? (int) head[2] : 0, keep = ok ? (int) head[4] : 0, was = ok ? (int) head[5] : 0;
+    ok = ok && keep <= was && was <= len && keep <= cfg.ctx/2;
+    const int from = std::max(was, len - (cfg.ctx - keep)); // разговор вели с большей памятью, чем теперь: берём сколько поместится
     note.resize(ok ? head[3] : 0);
-    ok = ok && fread(note.data(), 4, note.size(), f) == note.size();
-    const int len = ok ? (int) head[2] : 0;
+    ok = ok && get(note.data(), 4*note.size());
     for (int s = 0; s < SLOTS && ok; ++s) {
         const Slot & S = slots[s];
-        const int from = layers[layer_of(s)].swa ? std::max(0, len - WINDOW) : 0;
-        ok &= fread(S.conv, 3*CONV*4, 1, f) == 1;
+        ok &= get(S.conv, 3*CONV*4);
         for (int h = 0; h < KV && ok; ++h) {
-            for (int p = from; p < len && ok; ) {
-                const int i = p % S.cap, n = std::min(len - p, S.cap - i);
-                const size_t at = (size_t) h*S.cap + i;
-                ok &= fread(S.k + at*HD, HD, n, f) == (size_t) n && fread(S.v + at*HD, HD, n, f) == (size_t) n;
-                ok &= fread(S.ks + at, 4, n, f) == (size_t) n && fread(S.vs + at, 4, n, f) == (size_t) n;
-                p += n;
+            if (!layers[layer_of(s)].swa) { ok = walk(S, h, keep, 0, 0, keep, get) && walk(S, h, keep, from - was, from, len, get); continue; }
+            for (int p = std::max(0, len - WINDOW), n; p < len && ok; p += n) {
+                n  = old ? std::min(len - p, 2048 - p % 2048) : len - p;
+                ok = walk(S, h, 0, 0, p, p + n, get);
             }
         }
     }
@@ -289,5 +303,7 @@ bool Model::restore(const std::string & name, std::vector<int32_t> & note) {
     if (!ok) { clear(); return false; }
     n_past    = len;
     ring_from = std::max(0, len - WINDOW);
+    pinned    = keep;
+    since     = from;
     return true;
 }
