@@ -3,10 +3,10 @@
 Чат с нейросетью, которая работает прямо в телефоне, без интернета. Внутри — модель Neutrino-2 от Fermion Research: 26 миллиардов параметров, сжатых примерно до 5 ГБ. Само приложение весит 0,4 МБ: свой движок на C++ и OpenCL, экран на системных элементах Android, ни одной сторонней библиотеки.
 
 <p>
-<img src="docs/img/chat.png" width="200" alt="Разговор: вопрос про закат и решение уравнения">
-<img src="docs/img/code.png" width="200" alt="Ответ с кодом на Python">
-<img src="docs/img/think.png" width="200" alt="Ответ с развёрнутыми размышлениями">
-<img src="docs/img/list.png" width="200" alt="Список разговоров">
+<img src="docs/img/chat.png" width="24%" alt="Разговор: вопрос про закат и решение уравнения">
+<img src="docs/img/code.png" width="24%" alt="Ответ с кодом на Python">
+<img src="docs/img/think.png" width="24%" alt="Ответ с развёрнутыми размышлениями">
+<img src="docs/img/list.png" width="24%" alt="Список разговоров">
 </p>
 
 **Powered by Neutrino, Fermion Research.** Проект неофициальный, с Fermion Research не связан.
