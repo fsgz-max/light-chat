@@ -12,6 +12,9 @@ import android.os.IBinder;
 
 /** Пока пишется ответ, система не должна замораживать свёрнутое приложение: об этом ей говорит эта служба */
 public final class Keeper extends Service {
+    private static Keeper live; // служба, которая уже показала уведомление
+    private int last;           // номер последнего запуска, о котором она знает
+
     static void start(Context c) {
         try {
             c.startForegroundService(new Intent(c, Keeper.class));
@@ -19,7 +22,11 @@ public final class Keeper extends Service {
         }
     }
 
-    static void stop(Context c) { c.stopService(new Intent(c, Keeper.class)); }
+    /** Ответ закончен. Службу, которая ещё только запускается, трогать нельзя: система закрыла бы приложение. Она сама увидит, что писать нечего */
+    static void stop() { if (live != null) live.leave(); }
+
+    /** Если за это время службу запустили снова, система по номеру поймёт, что останавливать её рано */
+    private void leave() { if (!Engine.get(this).busy()) stopSelf(last); }
 
     @Override public int onStartCommand(Intent i, int flags, int id) {
         NotificationManager n = getSystemService(NotificationManager.class);
@@ -27,9 +34,13 @@ public final class Keeper extends Service {
         PendingIntent open = PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE);
         startForeground(1, new Notification.Builder(this, "answer").setSmallIcon(R.drawable.note).setContentTitle("Пишется ответ")
                 .setContentIntent(open).setOngoing(true).build(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
-        if (!Engine.get(this).busy()) stopSelf(); // ответ успел закончиться раньше, чем служба запустилась
+        live = this;
+        last = id;
+        leave(); // ответ мог закончиться раньше, чем служба запустилась
         return START_NOT_STICKY;
     }
+
+    @Override public void onDestroy() { if (live == this) live = null; }
 
     @Override public IBinder onBind(Intent i) { return null; }
 }

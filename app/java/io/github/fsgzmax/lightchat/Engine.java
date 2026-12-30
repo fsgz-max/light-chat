@@ -81,7 +81,7 @@ final class Engine {
     synchronized int percent() { return percent; }
     synchronized long chat() { return chat; }
     synchronized String error() { return error; }
-    synchronized boolean busy() { return state >= RECALLING; }
+    synchronized boolean busy() { return reply != null || state >= RECALLING; } // вопрос могли отправить, когда модель ещё загружается
     synchronized int memory() { return handle == 0 ? 0 : budget; }
 
     /** Скорость и температура, пока пишется ответ */
@@ -103,7 +103,7 @@ final class Engine {
     void warm() {
         synchronized (this) { screens++; }
         work.removeCallbacks(sleep);
-        work.post(() -> { try { if (model(app).canRead()) open(); } catch (Exception e) { fail(e); } }); // а модели может ещё не быть: её предложит скачать начальный экран
+        work.post(() -> { try { if (model(app).canRead()) open(); } catch (Exception e) { miss(e); } }); // а модели может ещё не быть: её предложит скачать начальный экран
     }
 
     /** Вопрос набирают: модель тем временем читает его начало, и после отправки ответ пойдёт почти сразу */
@@ -166,7 +166,7 @@ final class Engine {
 
     private void reload() {
         close();
-        try { open(); } catch (Exception e) { fail(e); }
+        try { open(); } catch (Exception e) { miss(e); }
     }
 
     /** Настройки, которые действуют только с загрузки */
@@ -223,7 +223,7 @@ final class Engine {
             tune();
             if (Core.draft(handle, bytes(text.stripLeading()), think)) work.post(ahead); // понемногу: если нажмут «Отправить», ждать недолго
         } catch (Exception e) {
-            fail(e);
+            miss(e);
         }
     }
 
@@ -247,6 +247,17 @@ final class Engine {
     private void fail(Exception e) {
         close();
         synchronized (this) { error = e.getMessage(); state = CLOSED; reply = null; }
+        tell();
+    }
+
+    /** Не удалось то, что делали заранее. Если вопрос уже отправлен, ответ попробует ещё раз и сам скажет, что случилось */
+    private void miss(Exception e) {
+        close();
+        synchronized (this) {
+            if (reply != null) return;
+            error = e.getMessage();
+            state = CLOSED;
+        }
         tell();
     }
 
@@ -415,7 +426,7 @@ final class Engine {
             if (out.id != 0 || !out.text.isEmpty()) { out.end = Core.STOPPED; base.put(id, out); }
             fail(e);
         }
-        main.post(() -> Keeper.stop(app));
+        main.post(Keeper::stop);
         if (!shown()) later();
     }
 
