@@ -59,7 +59,13 @@ final class Markdown {
                 StringBuilder f = new StringBuilder(t.substring(2));
                 while (f.indexOf(close) < 0 && i + 1 < lines.length) f.append(' ').append(lines[++i].trim());
                 int e = f.indexOf(close);
-                out.add(new Row(Row.FORMULA, Formula.plain(e < 0 ? f.toString() : f.substring(0, e)), ""));
+                String rest = e < 0 ? "" : f.substring(e + 2).trim(); // что написано после формулы в той же строке
+                int n = 0;
+                while (n < rest.length() && ".,;:!?".indexOf(rest.charAt(n)) >= 0) n++; // знаки препинания остаются при формуле
+                out.add(new Row(Row.FORMULA, Formula.plain(e < 0 ? f.toString() : f.substring(0, e)) + rest.substring(0, n), ""));
+                rest = rest.substring(n).trim();
+                if (rest.startsWith("$$") || rest.startsWith("\\[")) lines[i--] = rest; // ещё одна формула
+                else if (!rest.isEmpty()) add(rest);
                 continue;
             }
             if (t.isEmpty()) { flush(); continue; }
