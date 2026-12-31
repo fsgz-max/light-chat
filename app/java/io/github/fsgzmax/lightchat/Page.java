@@ -11,11 +11,7 @@ import android.os.Bundle;
 import android.text.Editable;
 import android.text.InputFilter;
 import android.text.InputType;
-import android.text.SpannableStringBuilder;
-import android.text.Spanned;
 import android.text.TextWatcher;
-import android.text.style.ForegroundColorSpan;
-import android.text.style.RelativeSizeSpan;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -28,6 +24,7 @@ import android.widget.ScrollView;
 import android.widget.SeekBar;
 import android.widget.Switch;
 import android.widget.TextView;
+import java.util.Locale;
 import java.util.function.Consumer;
 
 /** Страница настроек: заголовок, прокрутка и заготовки строк. Всё действует сразу, отдельной кнопки «Сохранить» нет */
@@ -38,6 +35,7 @@ abstract class Page extends Activity {
     SharedPreferences prefs;
     Engine engine;
     private LinearLayout page, card;
+    private Runnable task; // обновить строку с выбранной задачей, если она на странице есть
 
     /** Собрать содержимое страницы из заготовок ниже */
     abstract void fill();
@@ -66,6 +64,7 @@ abstract class Page extends Activity {
     /** Показать всё заново: значения изменились не на этой странице или сразу все */
     final void again() {
         page.removeAllViews();
+        task = null;
         fill();
     }
 
@@ -129,21 +128,7 @@ abstract class Page extends Activity {
         card.addView(v, new LinearLayout.LayoutParams(FILL, WRAP));
     }
 
-    /** Тире не должно оказаться в начале строки */
-    private static String solid(String s) { return s.replace(" —", "\u00a0—"); }
-
-    /** Название и под ним пояснение мельче */
-    private CharSequence two(String name, String note) {
-        SpannableStringBuilder s = new SpannableStringBuilder(name);
-        if (note == null) return s;
-        int from = s.append('\n').length();
-        s.append(solid(note));
-        s.setSpan(new RelativeSizeSpan(0.84f), from, s.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-        s.setSpan(new ForegroundColorSpan(look.dim), from, s.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-        return s;
-    }
-
-    /** Одно из нескольких: ряд кнопок, под ним пояснение к выбранной. Лишнее, последнее пояснение - на случай, если значение не из этого ряда */
+    /** Одно из нескольких: ряд кнопок, под ним пояснение к выбранной. */
     final void choice(String name, String key, int usual, int[] values, String[] names, String[] notes, Runnable after) {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
@@ -162,13 +147,12 @@ abstract class Page extends Activity {
         TextView[] all = new TextView[values.length];
         Runnable paint = () -> {
             int now = prefs.getInt(key, usual);
-            if (notes != null && notes.length > all.length) note.setText(solid(notes[all.length]));
             for (int i = 0; i < all.length; i++) {
                 boolean on = values[i] == now;
                 all[i].setSelected(on);
                 all[i].setTextColor(on ? look.link : look.dim);
                 all[i].setBackground(look.press(on ? look.round(Look.fade(look.gold, 0.22f), 11) : null, 11));
-                if (on && notes != null) note.setText(solid(notes[i]));
+                if (on && notes != null) note.setText(Look.solid(notes[i]));
             }
         };
         float widest = 0;
@@ -212,7 +196,7 @@ abstract class Page extends Activity {
         SeekBar bar = new SeekBar(this);
         bar.setProgressDrawable(track());
         bar.setMax((k.to - k.from) / k.step);
-        bar.setProgress((k.stored(prefs) - k.from) / k.step);
+        bar.setProgress((Preset.chosen(prefs).value(k, prefs) - k.from) / k.step);
         bar.setContentDescription(k.name);
         bar.setThumbTintList(ColorStateList.valueOf(look.gold));
         bar.setPadding(look.dp(10), look.dp(12), look.dp(10), look.dp(10));
@@ -223,15 +207,17 @@ abstract class Page extends Activity {
         };
         bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override public void onProgressChanged(SeekBar b, int now, boolean user) {
-                if (user) prefs.edit().putInt(k.key, k.from + now * k.step).apply();
                 paint.run();
+                if (!user) return;
+                Preset.move(prefs, k, k.from + now * k.step);
+                if (task != null) task.run();
             }
             @Override public void onStartTrackingTouch(SeekBar b) {}
             @Override public void onStopTrackingTouch(SeekBar b) {}
         });
         box.addView(bar, new LinearLayout.LayoutParams(FILL, WRAP));
         TextView note = look.label(13.5f, look.dim);
-        note.setText(solid(k.note + " Обычно " + (k.idle(k.usual) ? "выключено" : k.show(k.usual)) + "."));
+        note.setText(Look.solid(k.note + " Обычно " + (k.idle(k.usual) ? "выключено" : k.show(k.usual)) + "."));
         box.addView(note);
         paint.run();
         put(box);
@@ -253,7 +239,7 @@ abstract class Page extends Activity {
     /** Включено или выключено */
     final void flag(String name, String key, boolean usual, String note) {
         Switch s = new Switch(this);
-        s.setText(two(name, note));
+        s.setText(look.two(name, note));
         look.size(s, 16);
         s.setTextColor(look.text);
         s.setLineSpacing(look.dp(2), 1);
@@ -270,14 +256,25 @@ abstract class Page extends Activity {
     }
 
     /** Строка, которую нажимают; без действия - просто сведения */
-    final void action(String name, String note, Runnable click) {
+    final TextView action(String name, String note, Runnable click) {
         TextView t = look.button("", click == null ? null : v -> click.run());
-        t.setText(two(name, note));
+        t.setText(look.two(name, note));
         t.setLineSpacing(look.dp(2), 1);
         t.setPadding(look.dp(16), look.dp(12), look.dp(16), look.dp(12));
         t.setMinHeight(look.dp(56));
         t.setClickable(click != null);
         put(t);
+        return t;
+    }
+
+    /** Под какую задачу настроена модель */
+    final void task(String more) {
+        TextView t = action("", null, () -> Preset.choose(this, look, this::again));
+        task = () -> {
+            Preset now = Preset.chosen(prefs);
+            t.setText(look.two("Настройки под задачу: " + now.name.toLowerCase(Locale.ROOT), now == Preset.OWN ? now.note : now.note + more));
+        };
+        task.run();
     }
 
     /** Свободный текст */
@@ -311,7 +308,7 @@ abstract class Page extends Activity {
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(look.dp(16), look.dp(14), look.dp(16), look.dp(16));
         TextView head = look.label(16, look.text);
-        head.setText(two(name, note));
+        head.setText(look.two(name, note));
         head.setLineSpacing(look.dp(2), 1);
         box.addView(head);
         EditText e = new EditText(this);

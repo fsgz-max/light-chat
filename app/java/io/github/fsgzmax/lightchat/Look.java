@@ -8,6 +8,10 @@ import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
+import android.text.SpannableStringBuilder;
+import android.text.Spanned;
+import android.text.style.ForegroundColorSpan;
+import android.text.style.RelativeSizeSpan;
 import android.view.Gravity;
 import android.view.View;
 import android.view.WindowInsetsController;
@@ -52,6 +56,20 @@ final class Look {
         t.setTextColor(color);
         t.setLinkTextColor(link);
         return t;
+    }
+
+    /** Тире не должно оказаться в начале строки */
+    static String solid(String s) { return s.replace(" —", "\u00a0—"); }
+
+    /** Название и под ним пояснение мельче */
+    CharSequence two(String name, String note) {
+        SpannableStringBuilder s = new SpannableStringBuilder(name);
+        if (note == null) return s;
+        int from = s.append('\n').length();
+        s.append(solid(note));
+        s.setSpan(new RelativeSizeSpan(0.84f), from, s.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        s.setSpan(new ForegroundColorSpan(dim), from, s.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        return s;
     }
 
     static TextView strong(TextView t) {

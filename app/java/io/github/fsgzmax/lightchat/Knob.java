@@ -20,6 +20,7 @@ final class Knob {
                     "Чем чаще слово уже звучало, тем реже его брать."),
             PRESENCE = new Knob("presence", 0, 0, 200, 10, 100, 0, "Штраф за присутствие",
                     "Реже брать всё, что звучало хотя бы раз: модель охотнее переходит к новому.");
+    static final Knob[] ALL = { TEMPERATURE, TOP_P, MIN_P, TOP_K, REPEAT, FREQUENCY, PRESENCE };
 
     final String key, name, note;
     final int usual, from, to, step;
@@ -31,7 +32,7 @@ final class Knob {
     }
 
     int stored(SharedPreferences p) { return Math.max(from, Math.min(to, p.getInt(key, usual))); }
-    float of(SharedPreferences p) { return stored(p) / (float) unit; }
+    float real(int stored) { return stored / (float) unit; }
 
     /** При таком значении настройка ничего не меняет */
     boolean idle(int stored) { return stored == off; }

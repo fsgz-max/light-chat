@@ -220,7 +220,7 @@ final class Engine {
             if (edited != 0 && inChat == id && inLast >= edited) keep(); // передумают менять - прежний ответ не придётся перечитывать
             recall(id, all.isEmpty() ? 0 : all.get(all.size() - 1).id, all, think);
             Core.effort(handle, 4, true, 600); // спешить некуда: вопрос ещё не дописан
-            tune();
+            tune(Preset.chosen(prefs)); // задача станет ясна, когда вопрос допишут, а на чтение она не влияет
             if (Core.draft(handle, bytes(text.stripLeading()), think)) work.post(ahead); // понемногу: если нажмут «Отправить», ждать недолго
         } catch (Exception e) {
             miss(e);
@@ -335,11 +335,13 @@ final class Engine {
         trim(files(), Math.max(KEEP_BYTES, 2 * ((100L << 20) + (long) context() * WORD_BYTES))); // хотя бы два самых длинных разговора
     }
 
-    /** Передать движку настройки модели */
-    private void tune() {
-        Core.tune(handle, Knob.TEMPERATURE.of(prefs), Knob.TOP_K.stored(prefs), Knob.TOP_P.of(prefs), Knob.MIN_P.of(prefs), Knob.REPEAT.of(prefs), Knob.FREQUENCY.of(prefs),
-                Knob.PRESENCE.of(prefs), prefs.getInt("window", Tuning.WINDOW), prefs.getInt("seed", 0), prefs.getInt("most", 0), prefs.getBoolean("endless", true));
+    /** Передать движку настройки модели: выбор слов - под задачу, остальное общее */
+    private void tune(Preset p) {
+        Core.tune(handle, real(p, Knob.TEMPERATURE), p.value(Knob.TOP_K, prefs), real(p, Knob.TOP_P), real(p, Knob.MIN_P), real(p, Knob.REPEAT), real(p, Knob.FREQUENCY),
+                real(p, Knob.PRESENCE), prefs.getInt("window", Tuning.WINDOW), prefs.getInt("seed", 0), prefs.getInt("most", 0), prefs.getBoolean("endless", true));
     }
+
+    private float real(Preset p, Knob k) { return k.real(p.value(k, prefs)); }
 
     /** Оставить самые новые из файлов, сколько поместится */
     private static void trim(File[] all, long bytes) {
@@ -385,7 +387,10 @@ final class Engine {
             StringBuilder text = new StringBuilder(), thought = new StringBuilder();
             long[] saved = { System.currentTimeMillis(), System.currentTimeMillis() }; // когда сохраняли написанное и когда смотрели на нагрев
             heat.care(handle, prefs, true);
-            tune();
+            List<String> questions = new ArrayList<>();
+            for (Base.Message m : all) if (m.user) questions.add(m.text);
+            questions.add(question.text);
+            tune(Preset.of(prefs, questions));
             Core.Sink sink = (kind, b) -> {
                 String s = new String(b, StandardCharsets.UTF_8);
                 boolean first = kind != Core.PROGRESS && out.words == 0;

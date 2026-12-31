@@ -8,6 +8,7 @@ public final class Tuning extends Page {
 
     @Override void fill() {
         card("Выбор слов");
+        task(". Сдвинете ползунок — настройки станут своими");
         slider(Knob.TEMPERATURE);
         slider(Knob.TOP_P);
         slider(Knob.MIN_P);
@@ -42,7 +43,7 @@ public final class Tuning extends Page {
 
     private static void reset(SharedPreferences prefs) {
         SharedPreferences.Editor e = prefs.edit();
-        for (Knob k : new Knob[] { Knob.TEMPERATURE, Knob.TOP_P, Knob.MIN_P, Knob.TOP_K, Knob.REPEAT, Knob.FREQUENCY, Knob.PRESENCE }) e.remove(k.key);
-        e.remove("window").remove("context").remove("endless").remove("most").remove("seed").apply();
+        for (Knob k : Knob.ALL) e.remove(k.key);
+        e.remove("preset").remove("window").remove("context").remove("endless").remove("most").remove("seed").apply();
     }
 }

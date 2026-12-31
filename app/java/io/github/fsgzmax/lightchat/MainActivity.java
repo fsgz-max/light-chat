@@ -31,6 +31,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
@@ -46,7 +47,7 @@ public final class MainActivity extends Activity implements Engine.Watcher, Rows
     private ListView list;
     private LinearLayout page;
     private Hello hello;
-    private TextView title, think;
+    private TextView title, think, task;
     private EditText input;
     private ImageView send;
     private final OnBackInvokedCallback back = () -> side.close(this);
@@ -86,6 +87,7 @@ public final class MainActivity extends Activity implements Engine.Watcher, Rows
         for (Base.Chat h : base.chats()) gone &= h.id != chat;
         if (gone) { side.close(this); openChat(0); } // а разговоры удалили
         enter();
+        showTask();
         onEngine();
     }
 
@@ -169,7 +171,16 @@ public final class MainActivity extends Activity implements Engine.Watcher, Rows
         think.setPadding(look.dp(16), 0, look.dp(16), 0);
         think.setOnClickListener(v -> { Engine.prefs(this).edit().putBoolean("think", !thinks()).apply(); buttons(); typed(); });
         low.addView(think);
-        low.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
+        task = look.label(14, look.dim);
+        task.setGravity(Gravity.CENTER);
+        task.setSingleLine();
+        task.setEllipsize(TextUtils.TruncateAt.END);
+        task.setMinHeight(look.dp(40));
+        task.setPadding(look.dp(16), 0, look.dp(16), 0);
+        task.setOnClickListener(v -> Preset.choose(this, look, this::showTask));
+        FrameLayout rest = new FrameLayout(this);
+        rest.addView(task, new FrameLayout.LayoutParams(WRAP, WRAP));
+        low.addView(rest, new LinearLayout.LayoutParams(0, WRAP, 1));
         send = look.icon(R.drawable.send, "Отправить", look.onGold, 42);
         send.setOnClickListener(v -> send());
         low.addView(send);
@@ -217,8 +228,23 @@ public final class MainActivity extends Activity implements Engine.Watcher, Rows
 
     /** Модель начинает читать вопрос, пока его набирают */
     private void typed() {
+        showTask();
         String s = input.getText().toString();
         if (!s.trim().isEmpty()) engine.typing(chat, edited, s, depth());
+    }
+
+    /** Под какую задачу настроена модель. Когда её узнают по вопросу, видно, что вышло */
+    private void showTask() {
+        List<String> all = new ArrayList<>();
+        for (Base.Message m : messages) if (m.user) all.add(m.text);
+        if (input.length() > 0) all.add(input.getText().toString());
+        Preset set = Preset.chosen(Engine.prefs(this)), now = Preset.of(Engine.prefs(this), all);
+        boolean auto = set == Preset.AUTO;
+        String name = now.name.toLowerCase(Locale.ROOT);
+        task.setText(!auto ? now.name : now == Preset.USUAL ? "Авто" : "Авто: " + name);
+        task.setContentDescription("Настройки под задачу" + (auto ? ", по вопросу: " : ": ") + name);
+        task.setTextColor(auto ? look.dim : look.link);
+        task.setBackground(look.press(look.round(auto ? 0 : Look.fade(look.gold, 0.2f), 20), 20));
     }
 
     private boolean thinks() { return Engine.prefs(this).getBoolean("think", false); }
@@ -264,6 +290,7 @@ public final class MainActivity extends Activity implements Engine.Watcher, Rows
     /** Ответить на последний вопрос */
     private void ask() {
         messages = base.messages(chat);
+        showTask();
         openedLive = null;
         live = Collections.emptyList();
         engine.ask(chat, depth());
