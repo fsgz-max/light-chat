@@ -5,7 +5,9 @@
 #include <random>
 #include <vector>
 static double now() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
-int main() {
+int main(int argc, char **) {
+    if (argc > 1) { has_i8mm = false; } // любое слово в командной строке - считать без i8mm, как на старых процессорах
+    printf("i8mm: %s\n", has_i8mm ? "да" : "нет");
     std::mt19937 rng(1);
     double e_exp = 0, e_tanh = 0, e_sig = 0;
     for (float x = -20; x < 20; x += 0.0137f) {
