@@ -57,9 +57,9 @@ template <typename F> static auto guard(JNIEnv * env, F && f) -> decltype(f()) {
 
 // Без этих команд процессора движок не работает, а приложение закрылось бы без объяснений
 static void check_cpu() {
-    const unsigned long a = getauxval(AT_HWCAP), b = getauxval(AT_HWCAP2);
-    if (!(a & HWCAP_ASIMDDP) || !(a & HWCAP_ASIMDHP) || !(b & HWCAP2_I8MM)) {
-        throw std::runtime_error("Процессор этого телефона слишком старый для модели: у него нет команд dotprod, fp16 или i8mm");
+    const unsigned long a = getauxval(AT_HWCAP);
+    if (!(a & HWCAP_ASIMDDP) || !(a & HWCAP_ASIMDHP)) {
+        throw std::runtime_error("Процессор этого телефона слишком старый для модели: у него нет команд dotprod или fp16");
     }
 }
 

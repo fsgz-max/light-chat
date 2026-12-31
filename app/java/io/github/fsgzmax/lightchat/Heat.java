@@ -30,6 +30,8 @@ final class Heat {
     private volatile float degrees = Float.NaN;
     private volatile boolean held;
     private volatile int pause;
+    private double share;                          // без видеоядра: какую долю времени, потраченного на слово, после него отдыхать
+    private long ended;                            // когда кончился прошлый отдых, мс
 
     Heat(Context c) {
         app = c;
@@ -43,7 +45,11 @@ final class Heat {
     boolean held() { return held; }
 
     /** Передышка между словами, если одной частоты уже мало */
-    void rest() { if (pause > 0) SystemClock.sleep(pause); }
+    void rest() {
+        if (share > 0 && ended != 0) pause = (int) Math.min(600, share * (SystemClock.elapsedRealtime() - ended));
+        if (pause > 0) SystemClock.sleep(pause);
+        ended = SystemClock.elapsedRealtime();
+    }
 
     /**
      * Назначить движку темп. Вызывается раз в пару секунд, пока он работает.
@@ -70,6 +76,13 @@ final class Heat {
             slow = clamp(least + extra + 0.3 * (degrees + 20 * trend - limit + 0.5), least, MOST); // смотрим на 20 секунд вперёд и начинаем чуть заранее
         }
         held = slow > least + 0.05 && limit != 0;
+        if (Core.gpu(handle).isEmpty()) { // всё считает процессор: темпа видеоядра нет, а без самого быстрого ядра ответа не дождаться. Поэтому работают все, но с передышками
+            share = reading ? 0 : Math.max(0, slow - LEAST[FAIR]);
+            pause = 0;
+            if (reading) ended = 0;
+            Core.effort(handle, 0, slow > 0, 0);
+            return;
+        }
         pause = (int) (180 * Math.max(0, slow - REST));
         int pace = slow <= CALM ? 0 : (int) (480 * Math.exp(Math.min(slow, REST) - CALM));
         if (reading) Core.effort(handle, mode == COOL || held ? 4 : 0, slow > 0, 0);

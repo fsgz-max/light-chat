@@ -4,6 +4,10 @@
 #include "n2-neon.h"
 #include <algorithm>
 #include <cstddef>
+#ifdef __linux__
+#include <asm/hwcap.h>
+#include <sys/auxv.h>
+#endif
 
 typedef float32x4_t v4f;
 
@@ -264,8 +268,32 @@ static inline void nf_unpack(const uint32_t * w, int group, const int8x16x2_t ce
     }
 }
 
-// Распакованные веса (steps восьмёрок столбцов, 32 строки) на пару векторов. sums[2][32]
-N2_INLINE void mm32x2(const int8_t * w, const int8_t * x0, const int8_t * x1, int steps, int32_t * s0, int32_t * s1) {
+// Есть ли у процессора i8mm (Snapdragon 8 Gen 1 и новее). Без неё - например, на Helio G99 - то же самое, до последнего знака, считает dotprod
+#ifdef __linux__
+inline bool has_i8mm = getauxval(AT_HWCAP2) & HWCAP2_I8MM;
+#else
+inline bool has_i8mm = true;
+#endif
+
+// Распакованные веса (steps восьмёрок столбцов, 32 строки) на вектор
+static inline void mm32x1(const int8_t * w, const int8_t * x, int steps, int32_t * out) {
+    int32x4_t s[16];
+    for (auto & v : s) {
+        v = vdupq_n_s32(0);
+    }
+    for (int t = 0; t < steps; ++t, w += 256) {
+        const int8x16_t v = vreinterpretq_s8_s64(vld1q_dup_s64((const int64_t *) (x + 8*t)));
+        for (int i = 0; i < 16; ++i) {
+            s[i] = vdotq_s32(s[i], vld1q_s8(w + 16*i), v);
+        }
+    }
+    for (int i = 0; i < 16; i += 2) { // у каждой строки две половины суммы
+        vst1q_s32(out + 2*i, vpaddq_s32(s[i], s[i + 1]));
+    }
+}
+
+// На пару векторов сразу. Команду i8mm разрешаем только здесь: в остальном движке её не должно быть
+__attribute__((target("i8mm"))) static inline void mm32x2_i8mm(const int8_t * w, const int8_t * x0, const int8_t * x1, int steps, int32_t * s0, int32_t * s1) {
     int32x4_t s[16];
     for (auto & v : s) {
         v = vdupq_n_s32(0);
@@ -280,6 +308,13 @@ N2_INLINE void mm32x2(const int8_t * w, const int8_t * x0, const int8_t * x1, in
         vst1q_s32(s0 + 2*i, vuzp1q_s32(s[i], s[i + 1]));
         vst1q_s32(s1 + 2*i, vuzp2q_s32(s[i], s[i + 1]));
     }
+}
+
+// Для нечётного вектора x1 = x0
+static inline void mm32x2(const int8_t * w, const int8_t * x0, const int8_t * x1, int steps, int32_t * s0, int32_t * s1) {
+    if (has_i8mm) { mm32x2_i8mm(w, x0, x1, steps, s0, s1); return; }
+    mm32x1(w, x0, steps, s0);
+    if (x1 != x0) { mm32x1(w, x1, steps, s1); } else { memcpy(s1, s0, 32*sizeof(int32_t)); }
 }
 
 // Блок из 32 строк на n векторов сразу: веса распаковываются один раз. out[t] указывает на 32 числа вектора t

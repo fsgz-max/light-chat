@@ -46,6 +46,7 @@ final class Engine {
     private Watcher watcher;
     private boolean posted;
     private int screens, budget;                             // сколько наших экранов на виду; сколько памяти получили эксперты, МБ
+    private boolean alone;
     private long began;                                      // когда пошли слова ответа
 
     // Только для потока движка, кроме handle: по нему экран просит остановиться
@@ -82,6 +83,7 @@ final class Engine {
     synchronized long chat() { return chat; }
     synchronized String error() { return error; }
     synchronized boolean busy() { return reply != null || state >= RECALLING; } // вопрос могли отправить, когда модель ещё загружается
+    synchronized boolean alone() { return handle != 0 && alone; } // считает один процессор: видеоядро выключено или не подходит
     synchronized int memory() { return handle == 0 ? 0 : budget; }
 
     /** Скорость и температура, пока пишется ответ */
@@ -275,7 +277,7 @@ final class Engine {
         int mb = megabytes();
         with = needs();
         handle = Core.open(model(app).getPath(), cache.getPath(), context(), mb, cores(), prefs.getBoolean("gpu", true));
-        synchronized (this) { budget = mb; }
+        synchronized (this) { budget = mb; alone = Core.gpu(handle).isEmpty(); }
         inChat = NONE;
         set(READY);
     }
@@ -290,31 +292,41 @@ final class Engine {
         set(CLOSED);
     }
 
+    static final int MOST = -1; // вместо мегабайт: сколько телефон сможет отдать
+
     /** Сколько памяти дать экспертам. Автоматически - чтобы другим приложениям осталось не меньше двух гигабайт */
     private int megabytes() {
         int set = prefs.getInt("memory", 0);
-        if (set != 0) return set;
+        if (set > 0) return set;
         ActivityManager.MemoryInfo m = new ActivityManager.MemoryInfo();
         app.getSystemService(ActivityManager.class).getMemoryInfo(m);
-        long free = (m.availMem >> 20) - 2048 - 520 - ((long) context() * WORD_BYTES >> 20); // 520 МБ - остальные матрицы, а дальше память разговора
-        return (int) Math.max(1024, Math.min(3072, free / 256 * 256));
+        long rest = set == MOST ? Math.max(768, (m.threshold >> 20) + 512) : 2048; // ниже порога threshold система начинает закрывать всё подряд
+        long free = (m.availMem >> 20) - rest - 520 - ((long) context() * WORD_BYTES >> 20); // 520 МБ - остальные матрицы, а дальше память разговора
+        return (int) Math.max(1024, Math.min(set == MOST ? 4096 : 3072, free / 256 * 256)); // в 4 ГБ помещаются все эксперты, больше незачем
     }
 
-    /** Шесть самых быстрых ядер, начиная с самого быстрого */
+    /** Ядра для вычислений, начиная с самого быстрого */
     private static int[] cores() {
-        int n = Runtime.getRuntime().availableProcessors();
-        long[] speed = new long[n];
-        Integer[] order = new Integer[n];
-        for (int i = 0; i < n; i++) {
-            order[i] = i;
+        long[] speed = new long[Runtime.getRuntime().availableProcessors()];
+        for (int i = 0; i < speed.length; i++) {
             try {
                 speed[i] = Long.parseLong(new String(Files.readAllBytes(new File("/sys/devices/system/cpu/cpu" + i + "/cpufreq/cpuinfo_max_freq").toPath())).trim());
             } catch (Exception e) {
                 speed[i] = i; // обычно быстрые ядра идут последними
             }
         }
+        return pick(speed);
+    }
+
+    /** Не больше шести самых быстрых. Экономичные - только если остальных меньше четырёх: иначе быстрые больше ждут их, чем выигрывают */
+    static int[] pick(long[] speed) {
+        int n = speed.length;
+        Integer[] order = new Integer[n];
+        for (int i = 0; i < n; i++) order[i] = i;
         Arrays.sort(order, Comparator.comparingLong((Integer i) -> -speed[i]).thenComparingInt(i -> -i));
-        int[] v = new int[Math.min(6, Math.max(1, n - 2))];
+        int big = 0;
+        for (long s : speed) if (s > speed[order[n - 1]]) big++;
+        int[] v = new int[Math.min(big >= 4 ? big : 6, Math.min(6, Math.max(1, n - 2)))];
         for (int i = 0; i < v.length; i++) v[i] = order[i];
         return v;
     }

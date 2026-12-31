@@ -42,6 +42,7 @@ public:
         char s[256] = { 0 };
         p_clGetDeviceInfo(dev, CL_DEVICE_NAME, sizeof(s) - 1, s, nullptr);
         title = s;
+        if (!strstr(s, "Adreno")) { return fail("видеоядро не Adreno"); } // на других не проверено, а ошибка здесь - это бессмыслица вместо ответа
         cl_device_svm_capabilities svm = 0;
         p_clGetDeviceInfo(dev, CL_DEVICE_SVM_CAPABILITIES, sizeof(svm), &svm, nullptr);
         if (!(svm & CL_DEVICE_SVM_FINE_GRAIN_BUFFER) || !(svm & CL_DEVICE_SVM_ATOMICS)) { return fail("нет общей памяти"); }
