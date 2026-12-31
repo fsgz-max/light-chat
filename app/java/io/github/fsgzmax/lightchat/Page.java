@@ -175,7 +175,7 @@ abstract class Page extends Activity {
             for (String word : names[i].split(" ")) widest = Math.max(widest, t.getPaint().measureText(word));
         }
         // крупный текст: чтобы слова не рвались по буквам, весь ряд ужимается до ширины кнопки
-        float room = (getResources().getDisplayMetrics().widthPixels - look.dp(66)) / (float) all.length - look.dp(8);
+        float room = (getResources().getDisplayMetrics().widthPixels - look.dp(66)) / (float) all.length - look.dp(10); // с запасом: ширина букв считается неточно
         if (widest > room) for (TextView t : all) t.setTextSize(TypedValue.COMPLEX_UNIT_PX, t.getTextSize() * room / widest);
         paint.run();
         if (notes != null) box.addView(note);
