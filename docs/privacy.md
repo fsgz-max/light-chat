@@ -6,21 +6,31 @@ permalink: /privacy
 
 [English version below](#privacy-policy-for-лёгкий-чат-light-chat)
 
-Действует с 28 декабря 2026 года. Относится к приложению для Android «Лёгкий чат» (`io.github.fsgzmax.lightchat`). Разработчик — fsgz-max.
+Действует с 31 декабря 2026 года. Относится к приложению для Android «Лёгкий чат» (`io.github.fsgzmax.lightchat`). Разработчик — fsgz-max.
 
 **Коротко.** Нейросеть работает прямо в телефоне. Ваши вопросы и её ответы остаются на нём. Разработчик получает только жалобу на ответ, и только если вы сами её отправили. Рекламы, счётчиков посещений, учётных записей и сторонних библиотек в приложении нет.
 
 ## Что остаётся в телефоне
 
-Разговоры, размышления модели, ваши указания ей и настройки. Они лежат в закрытой папке приложения: другие программы их не видят, и в резервную копию Google они не попадают.
+Разговоры, размышления модели, ваши указания ей, журнал её действий и настройки. Они лежат в закрытой папке приложения: другие программы их не видят, и в резервную копию Google они не попадают.
 
 Удалить их можно в любой момент:
 
 - один разговор — подержите его в списке и выберите «Удалить»;
 - все сразу — «Настройки», затем «Удалить все»;
-- всё, что есть у приложения, — удалите само приложение.
+- журнал действий — откройте его в настройках и очистите: вместе с разговорами он не удаляется;
+- всё, что лежит в закрытой папке, — удалите само приложение.
+
+**Заметки** хранятся отдельно, обычными текстовыми файлами в папке «Документы/Лёгкий чат». Их могут прочитать программы, которым вы дали доступ к файлам, и после удаления приложения они остаются. Удалить их можно в любом файловом менеджере.
 
 Если вы сохраняете разговоры в файл или нажимаете «Поделиться», текст попадает туда, куда вы его направили. Дальше за него отвечает выбранная вами программа.
+
+## Действия на телефоне
+
+В режиме «Агент» модель может попросить поставить будильник или таймер, открыть приложение, подготовить событие в календаре или записать заметку. Каждое такое действие выполняется, только если вы нажали «Разрешить». Заметки, которые она сама записала, модель читает без вопроса.
+
+- Время и подпись будильника получает ваше приложение «Часы», название и время события — ваш календарь. Дальше за них отвечают эти программы.
+- Чтобы открыть приложение по названию, «Лёгкий чат» смотрит, какие приложения установлены. Этот список он не хранит и никуда не передаёт.
 
 ## Когда приложение выходит в интернет
 
@@ -52,8 +62,10 @@ permalink: /privacy
 
 - **Интернет и состояние сети** — для двух случаев выше и чтобы не качать модель через платную сеть без спроса.
 - **Работа в фоне** — чтобы дописать ответ, если вы перешли в другое приложение. Как только ответ готов, она прекращается.
+- **Будильники** — поставить будильник или таймер, который вы разрешили.
+- **Уведомления** — позвать вас, если модель ждёт разрешения, а приложение свёрнуто.
 
-К камере, микрофону, контактам, местоположению и вашим файлам приложение доступа не просит.
+К камере, микрофону, контактам, местоположению, содержимому календаря и чужим файлам приложение доступа не просит.
 
 ## Дети
 
@@ -71,21 +83,31 @@ permalink: /privacy
 
 # Privacy Policy for «Лёгкий чат» (Light Chat)
 
-Effective December 28, 2026. This policy covers the Android app «Лёгкий чат» (Light Chat, `io.github.fsgzmax.lightchat`), developed by fsgz-max.
+Effective December 31, 2026. This policy covers the Android app «Лёгкий чат» (Light Chat, `io.github.fsgzmax.lightchat`), developed by fsgz-max.
 
 **In short.** The AI model runs on your phone. Your questions and its answers stay there. The developer receives only a report about an answer, and only if you choose to send one. The app has no ads, no analytics, no accounts and no third-party libraries.
 
 ## What stays on your phone
 
-Your conversations, the model's reasoning, your instructions to it and your settings. They are kept in the app's private storage: other apps cannot see them, and they are not included in Google backups.
+Your conversations, the model's reasoning, your instructions to it, the log of its actions and your settings. They are kept in the app's private storage: other apps cannot see them, and they are not included in Google backups.
 
 You can delete them at any time:
 
 - one conversation: press and hold it in the list and choose «Удалить» (Delete);
 - all conversations: «Настройки» (Settings), then «Удалить все» (Delete all);
-- everything the app has stored: uninstall the app.
+- the action log: open it in Settings and clear it; it is not deleted together with conversations;
+- everything in the private storage: uninstall the app.
+
+**Notes** are kept separately, as plain text files in the «Documents/Лёгкий чат» folder. Apps you have given access to your files can read them, and they remain after you uninstall the app. You can delete them in any file manager.
 
 If you save conversations to a file or use «Поделиться» (Share), the text goes where you send it, and the app you chose is responsible for it from then on.
+
+## Actions on your phone
+
+In «Агент» (Agent) mode the model can ask to set an alarm or a timer, open an app, prepare a calendar event or write a note. Each of these is done only if you tap «Разрешить» (Allow). The model reads notes it wrote itself without asking.
+
+- Your clock app receives the time and label of an alarm, and your calendar app receives the title and time of an event. Those apps are responsible for them from then on.
+- To open an app by name, Light Chat looks at which apps are installed. It does not store this list or send it anywhere.
 
 ## When the app uses the internet
 
@@ -117,8 +139,10 @@ The legal basis is your consent: a report is sent only when you tap «Отпра
 
 - **Internet and network state**: for the two cases above, and to avoid downloading the model over a metered network without asking.
 - **Foreground service**: to finish writing an answer after you switch to another app. It stops as soon as the answer is ready.
+- **Alarms**: to set an alarm or a timer that you allowed.
+- **Notifications**: to call you when the model is waiting for your permission and the app is minimised.
 
-The app does not ask for access to your camera, microphone, contacts, location or files.
+The app does not ask for access to your camera, microphone, contacts, location, calendar contents or other apps' files.
 
 ## Children
 
