@@ -28,6 +28,16 @@ public final class Keeper extends Service {
     /** Если за это время службу запустили снова, система по номеру поймёт, что останавливать её рано */
     private void leave() { if (!Engine.get(this).busy()) stopSelf(last); }
 
+    /** Модель ждёт разрешения, а приложение свёрнуто: позвать хозяина. Вызывается при каждой перемене и сама убирает ненужное уведомление */
+    static void say(Context c) {
+        NotificationManager n = c.getSystemService(NotificationManager.class);
+        if (!Engine.get(c).agent.asks() || Engine.get(c).shown()) { n.cancel(2); return; }
+        n.createNotificationChannel(new NotificationChannel("ask", "Нужно ваше разрешение", NotificationManager.IMPORTANCE_HIGH));
+        PendingIntent open = PendingIntent.getActivity(c, 0, new Intent(c, MainActivity.class), PendingIntent.FLAG_IMMUTABLE);
+        n.notify(2, new Notification.Builder(c, "ask").setSmallIcon(R.drawable.note).setContentTitle("Нужно ваше разрешение").setContentText("Модель хочет сделать что-то на телефоне")
+                .setContentIntent(open).setAutoCancel(true).build());
+    }
+
     @Override public int onStartCommand(Intent i, int flags, int id) {
         NotificationManager n = getSystemService(NotificationManager.class);
         n.createNotificationChannel(new NotificationChannel("answer", "Ответ пишется", NotificationManager.IMPORTANCE_LOW));

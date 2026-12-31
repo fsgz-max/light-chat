@@ -29,13 +29,20 @@ void Chat::effort(int think) {
     mode = think;
 }
 
-void Chat::start(const std::string & system, int think, const std::string & cache) {
+void Chat::start(const std::string & system, int think, const std::string & cache, const std::string & tools) {
     static const std::string who = "You are Neutrino-2, an AI assistant by Fermion Research.";
     m.clear();
     todo.clear();
     mode = -1;
     mark = {};
     base = {};
+    if (!tools.empty()) {
+        todo.push_back(Vocab::SYSTEM);
+        v.encode("tool_declare", todo);
+        todo.push_back(Vocab::TOOLS);
+        v.encode(tools, todo);
+        todo.push_back(Vocab::END);
+    }
     say(Vocab::SYSTEM, system.empty() ? who : who + "\n\n" + system);
     effort(think);
     if (cache.empty()) { return; }
@@ -55,6 +62,24 @@ void Chat::add(bool user, const std::string & text) {
     if (user) { say(Vocab::USER, text); return; }
     say(Vocab::MODEL, text);
     todo.push_back(Vocab::STOP);
+}
+
+void Chat::result(const std::string & name, const std::string & text) {
+    todo.push_back(Vocab::TOOL);
+    v.encode(name, todo);
+    todo.push_back(Vocab::TEXT);
+    v.encode(text, todo);
+    todo.push_back(Vocab::END);
+}
+
+void Chat::step(const std::string & name, const std::string & call, const std::string & text) {
+    todo.push_back(Vocab::MODEL);
+    v.encode(name, todo);
+    todo.push_back(Vocab::CALL);
+    v.encode(call, todo);
+    todo.push_back(Vocab::END);
+    todo.push_back(Vocab::STOP);
+    result(name, text);
 }
 
 bool Chat::back(const Mark & to) {
@@ -98,18 +123,20 @@ bool Chat::load(const std::string & file) {
 // ---- вопрос ----
 
 // Вопрос словами модели, считая от места from. Недописанный - без конца
-std::vector<int32_t> Chat::question(const Mark & from, const std::string & text, int think, bool whole) {
+std::vector<int32_t> Chat::question(const Mark & from, const std::string & text, const Settings & s, bool whole) {
     const int was = mode;
     std::vector<int32_t> out = from.todo;
     std::swap(out, todo);
     mode = from.mode;
-    effort(think);
+    effort(s.think);
+    if (!s.now.empty()) { say(Vocab::SYSTEM, s.now); }
     todo.push_back(Vocab::USER);
     todo.push_back(Vocab::TEXT);
     v.encode(text, todo);
     if (whole) {
         todo.push_back(Vocab::END);
-        if (!think) { todo.push_back(Vocab::MODEL); todo.push_back(Vocab::TEXT); }
+        // с инструментами модель сама решает, отвечать или действовать, и сперва коротко думает: иначе говорит, что сделала, а сама не делает
+        if (!s.now.empty()) { todo.push_back(Vocab::MODEL); } else if (!s.think) { todo.push_back(Vocab::MODEL); todo.push_back(Vocab::TEXT); }
     }
     std::swap(out, todo);
     mode = was;
@@ -151,7 +178,7 @@ bool Chat::draft(const std::string & text, const Settings & s) {
     // последнее слово ещё могут дописать или исправить
     size_t n = text.find_last_of(" \n");
     while (n != std::string::npos && n > 0 && (text[n - 1] == ' ' || text[n - 1] == '\n')) { --n; }
-    const std::vector<int32_t> want = question(base, n == std::string::npos ? "" : text.substr(0, n), s.think, false);
+    const std::vector<int32_t> want = question(base, n == std::string::npos ? "" : text.substr(0, n), s, false);
     if (!begins(want, ahead)) {
         if (begins(ahead, want)) { return false; } // стёрли последние слова: возможно, наберут их снова
         if (!m.rewind(base.length, base.conv)) { return false; }
@@ -211,14 +238,13 @@ static int patience(int think, int left) { return std::min(think <= 20 ? 500 : t
 
 Chat::Result Chat::ask(const std::string & text, const Settings & s, const Listener & on) {
     Result r;
-    const double t0 = now_s();
     const bool fresh = base.length < 0;
     if (fresh) { base = here(); ahead.clear(); }
-    std::vector<int32_t> want = question(base, text, s.think, true);
+    std::vector<int32_t> want = question(base, text, s, true);
     if (fresh && s.endless && (int) want.size() + RESERVE > room(s)) {
         shorten(room(s)/2);
         base.todo = todo;
-        want = question(base, text, s.think, true);
+        want = question(base, text, s, true);
     }
     r.read = want.size();
     if (r.read + RESERVE > m.limit() - (s.endless ? m.kept() : base.length)) {
@@ -235,7 +261,26 @@ Chat::Result Chat::ask(const std::string & text, const Settings & s, const Liste
     mode = s.think;
     mark = std::move(base);
     base = {};
+    return speak(s, on, r.read);
+}
 
+Chat::Result Chat::proceed(const Settings & s, const Listener & on) {
+    todo.push_back(Vocab::MODEL);
+    if ((int) todo.size() + RESERVE > m.limit() - (s.endless ? m.kept() : m.length())) {
+        Result r;
+        r.end = FULL;
+        return r;
+    }
+    const Result r = speak(s, on, todo.size());
+    if (r.end == STOPPED && !r.words) { todo.insert(todo.end(), { Vocab::TEXT, Vocab::END, Vocab::STOP }); } // не начатое сообщение тоже нужно закончить
+    return r;
+}
+
+// Прочесть накопленное и говорить, пока модель не закончит. asked - сколько слов из накопленного забыть нельзя
+Chat::Result Chat::speak(const Settings & s, const Listener & on, int asked) {
+    Result r;
+    r.read = asked;
+    const double t0 = now_s();
     bool go = true;
     const float * l = read(on, go);
     if (!l) { r.end = STOPPED; return r; } // остановили ещё на чтении: вопрос останется в разговоре без ответа
@@ -243,6 +288,8 @@ Chat::Result Chat::ask(const std::string & text, const Settings & s, const Liste
 
     const double t1 = now_s();
     Kind kind = ANSWER;
+    bool head = !s.now.empty(); // идёт заголовок сообщения - имя инструмента: оно повторится в самом вызове
+    int tired = 0;
     std::string piece;
     std::vector<int32_t> words;
     // Сколько слов поместится в ответ. Начало разговора забыть можно, а вопрос, на который отвечаем, - нет
@@ -263,15 +310,17 @@ Chat::Result Chat::ask(const std::string & text, const Settings & s, const Liste
         if (id >= Vocab::WORDS) { // служебный знак: началась или кончилась часть ответа
             go = flush(true);
             const Kind was = kind;
-            if (id == Vocab::THINK) { kind = THOUGHT; } else if (id == Vocab::TEXT) { kind = ANSWER; }
+            if (id == Vocab::END && was == CALL && !head) { go = go && on(CALL, "\n"); }
+            if (id == Vocab::THINK) { kind = THOUGHT; } else if (id == Vocab::TEXT) { kind = ANSWER; } else if (id == Vocab::CALL) { kind = CALL; }
+            head = id == Vocab::MODEL;
             if (kind != was) { words.clear(); } // ответ волен повторять слова размышлений
-        } else {
+        } else if (!head) {
             v.append(id, piece);
             words.push_back(id);
             go = flush(false);
         }
         const bool loop = words.size() % 16 == 0 && looping(words);
-        if (go && kind == THOUGHT && (loop || (int) words.size() >= enough) && left - r.words > 100) {
+        if (go && kind == THOUGHT && !(tired && !s.now.empty()) && (loop || (int) words.size() >= enough) && left - r.words > 100) {
             // Хватит думать или мысль пошла по кругу: просим подвести итог теми же словами, что и программа создателей модели
             piece.resize(whole(piece));
             piece += "…";
@@ -279,16 +328,19 @@ Chat::Result Chat::ask(const std::string & text, const Settings & s, const Liste
             if (go) {
                 std::vector<int32_t> sum = { id };
                 v.encode("\n\nTime to summarize and give the final answer.", sum);
-                sum.insert(sum.end(), { Vocab::END, Vocab::MODEL, Vocab::TEXT });
+                sum.insert(sum.end(), { Vocab::END, Vocab::MODEL });
+                head = !s.now.empty(); // с инструментами ответом может быть и вызов
+                if (!head) { sum.push_back(Vocab::TEXT); }
                 l = m.eval(sum.data(), sum.size(), true);
                 kind = ANSWER;
                 words.clear();
+                ++tired;
                 continue;
             }
         }
         if (!go)                                                { r.end = STOPPED; }
         else if (r.words + 20 > left)                           { r.end = FULL; } // ещё место для просьбы подвести итог и для конца сообщения
-        else if (loop)                                          { r.end = LOOP; }
+        else if (loop || (tired && kind == THOUGHT && (int) words.size() >= enough)) { r.end = LOOP; }
         else if (s.most && kind == ANSWER && (int) words.size() >= s.most) { r.end = LONG; }
         if (r.end != DONE) { // обрываем сами: дописываем конец сообщения, чтобы следующий вопрос начался правильно
             todo = { id };

@@ -28,6 +28,7 @@ final class Rows extends BaseAdapter {
         void again();
         void thought(Row r);
         boolean menu(View at, Row r);
+        void allow(Row r, boolean yes);
     }
 
     private final Context c;
@@ -129,6 +130,26 @@ final class Rows extends BaseAdapter {
                 box.addView(t);
                 return box;
             }
+            case Row.STEP: {
+                LinearLayout box = new LinearLayout(c), low = new LinearLayout(c);
+                box.setOrientation(LinearLayout.VERTICAL);
+                box.setBackground(look.round(look.surface, 16));
+                box.setPadding(look.dp(16), look.dp(12), look.dp(16), look.dp(12));
+                box.addView(look.label(13, look.dim));
+                TextView what = look.label(16, look.text), note = look.label(13, look.dim);
+                what.setLineSpacing(0, 1.12f);
+                what.setPadding(0, look.dp(3), 0, 0);
+                box.addView(what);
+                note.setPadding(0, look.dp(6), 0, 0);
+                box.addView(note);
+                low.setPadding(0, look.dp(12), 0, 0);
+                low.addView(choice("Разрешить", look.onGold, look.gold, true));
+                LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(WRAP, WRAP);
+                p.setMarginStart(look.dp(8));
+                low.addView(choice("Не надо", look.text, look.line, false), p);
+                box.addView(low);
+                return inset(box, 4, 6);
+            }
             case Row.FOOT: {
                 LinearLayout box = new LinearLayout(c);
                 box.setGravity(Gravity.CENTER_VERTICAL);
@@ -166,6 +187,16 @@ final class Rows extends BaseAdapter {
         }
     }
 
+    private TextView choice(String name, int color, int back, boolean yes) {
+        TextView t = look.button(name, v -> actions.allow(rowOf(v), yes));
+        look.size(t, 15);
+        t.setTextColor(color);
+        t.setMinHeight(look.dp(44));
+        t.setPadding(look.dp(18), 0, look.dp(18), 0);
+        t.setBackground(look.press(look.round(back, 22), 22));
+        return t;
+    }
+
     private FrameLayout inset(View v, int top, int bottom) {
         FrameLayout box = new FrameLayout(c);
         box.setPadding(look.dp(18), look.dp(top), look.dp(18), look.dp(bottom));
@@ -198,11 +229,22 @@ final class Rows extends BaseAdapter {
                 t.setText(r.open ? r.text : "");
                 break;
             }
+            case Row.STEP: {
+                ViewGroup box = (ViewGroup) ((ViewGroup) v).getChildAt(0);
+                TextView what = (TextView) box.getChildAt(1), note = (TextView) box.getChildAt(2);
+                ((TextView) box.getChildAt(0)).setText(r.raw);
+                what.setText(r.text);
+                what.setVisibility(r.text.length() == 0 ? View.GONE : View.VISIBLE);
+                note.setText(r.note);
+                note.setVisibility(r.note.isEmpty() ? View.GONE : View.VISIBLE);
+                box.getChildAt(3).setVisibility(r.level == Base.Step.WAITS ? View.VISIBLE : View.GONE);
+                break;
+            }
             case Row.FOOT: {
                 ViewGroup box = (ViewGroup) v;
                 box.getChildAt(1).setVisibility(r.last ? View.VISIBLE : View.GONE);
                 box.getChildAt(0).setVisibility(r.message.text.isEmpty() ? View.GONE : View.VISIBLE);
-                ((TextView) box.getChildAt(2)).setText(total(r.message));
+                ((TextView) box.getChildAt(2)).setText(join(r.raw, total(r.message)));
                 break;
             }
             case Row.WAIT: {
@@ -228,8 +270,10 @@ final class Rows extends BaseAdapter {
         String how = m.end == Core.STOPPED ? "Остановлен" : m.end == Core.FULL ? "Память разговора кончилась" : m.end == Core.LOOP ? "Модель начала повторяться, остановлено" : m.end == Core.LONG ? "Достигнут предел ответа" : "";
         if (m.millis <= 0 || m.words < 5 || !Engine.prefs(c).getBoolean("numbers", true)) return how;
         String speed = speed(m.words, m.millis);
-        return how.isEmpty() ? speed : how + " · " + speed;
+        return join(how, speed);
     }
+
+    private static String join(String a, String b) { return a.isEmpty() || b.isEmpty() ? a + b : a + " · " + b; }
 
     static String speed(int words, long millis) { return String.format(Locale.ROOT, "%.1f", words * 1000f / millis).replace('.', ',') + " ток/с"; }
 

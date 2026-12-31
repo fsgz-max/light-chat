@@ -1,19 +1,17 @@
 package io.github.fsgzmax.lightchat;
 
+import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.graphics.Insets;
 import android.os.Bundle;
-import android.text.Editable;
-import android.text.InputType;
 import android.text.TextUtils;
-import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
-import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.AbsListView;
 import android.widget.EditText;
@@ -31,12 +29,11 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
 /** Единственный экран: разговор, поле вопроса и панель со списком разговоров */
-public final class MainActivity extends Activity implements Engine.Watcher, Rows.Actions, Side.Actions {
+public final class MainActivity extends Activity implements Engine.Watcher, Rows.Actions, Side.Actions, Ask.Actions {
     private static final int WRAP = ViewGroup.LayoutParams.WRAP_CONTENT, FILL = ViewGroup.LayoutParams.MATCH_PARENT;
 
     private Look look;
@@ -47,12 +44,12 @@ public final class MainActivity extends Activity implements Engine.Watcher, Rows
     private ListView list;
     private LinearLayout page;
     private Hello hello;
-    private TextView title, think, task;
-    private EditText input;
-    private ImageView send;
+    private TextView title;
+    private Ask ask;
     private final OnBackInvokedCallback back = () -> side.close(this);
 
     private long chat;                                             // 0 - новый разговор, которого ещё нет на диске
+    private boolean agent;                                         // в этом разговоре модель может действовать на телефоне
     private long edited;                                           // вопрос, который меняют: пока новый не отправлен, прежний с ответом остаётся на диске
     private List<Base.Message> messages = new ArrayList<>();
     private final Map<Long, List<Row>> ready = new HashMap<>();    // готовые строки дописанных сообщений
@@ -86,8 +83,8 @@ public final class MainActivity extends Activity implements Engine.Watcher, Rows
         boolean gone = chat != 0;
         for (Base.Chat h : base.chats()) gone &= h.id != chat;
         if (gone) { side.close(this); openChat(0); } // а разговоры удалили
-        enter();
-        showTask();
+        ask.enter();
+        mode();
         onEngine();
     }
 
@@ -136,58 +133,10 @@ public final class MainActivity extends Activity implements Engine.Watcher, Rows
         middle.addView(hello, new FrameLayout.LayoutParams(FILL, FILL));
         page.addView(middle, new LinearLayout.LayoutParams(FILL, 0, 1));
 
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setBackground(look.round(look.surface, 26));
-        box.setPadding(look.dp(6), look.dp(4), look.dp(6), look.dp(6));
-        input = new EditText(this);
-        input.setId(R.id.input);
-        input.setBackground(null);
-        input.setHint("Спросите что-нибудь");
-        look.size(input, 16);
-        input.setTextColor(look.text);
-        input.setHintTextColor(look.dim);
-        input.setOnEditorActionListener((v, id, e) -> {
-            if (!Engine.prefs(this).getBoolean("enter", false) || e != null && e.isShiftPressed()) return false; // новая строка
-            if (!engine.busy()) send();
-            return true;
-        });
-        input.setPadding(look.dp(14), look.dp(11), look.dp(14), look.dp(7));
-        input.addTextChangedListener(new TextWatcher() {
-            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
-            @Override public void onTextChanged(CharSequence s, int a, int b, int c) {}
-            @Override public void afterTextChanged(Editable s) {
-                buttons();
-                typed();
-            }
-        });
-        box.addView(input, new LinearLayout.LayoutParams(FILL, WRAP));
-        LinearLayout low = new LinearLayout(this);
-        low.setGravity(Gravity.CENTER_VERTICAL);
-        think = look.label(14, look.dim);
-        think.setText("Думать");
-        think.setGravity(Gravity.CENTER);
-        think.setMinHeight(look.dp(40));
-        think.setPadding(look.dp(16), 0, look.dp(16), 0);
-        think.setOnClickListener(v -> { Engine.prefs(this).edit().putBoolean("think", !thinks()).apply(); buttons(); typed(); });
-        low.addView(think);
-        task = look.label(14, look.dim);
-        task.setGravity(Gravity.CENTER);
-        task.setSingleLine();
-        task.setEllipsize(TextUtils.TruncateAt.END);
-        task.setMinHeight(look.dp(40));
-        task.setPadding(look.dp(16), 0, look.dp(16), 0);
-        task.setOnClickListener(v -> Preset.choose(this, look, this::showTask));
-        FrameLayout rest = new FrameLayout(this);
-        rest.addView(task, new FrameLayout.LayoutParams(WRAP, WRAP));
-        low.addView(rest, new LinearLayout.LayoutParams(0, WRAP, 1));
-        send = look.icon(R.drawable.send, "Отправить", look.onGold, 42);
-        send.setOnClickListener(v -> send());
-        low.addView(send);
-        box.addView(low, new LinearLayout.LayoutParams(FILL, WRAP));
+        ask = new Ask(this, look, this);
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(FILL, WRAP);
         p.setMargins(look.dp(10), look.dp(4), look.dp(10), look.dp(10));
-        page.addView(box, p);
+        page.addView(ask, p);
 
         side = new Side(this, look, this);
         root.addView(side, new FrameLayout.LayoutParams(FILL, FILL));
@@ -204,6 +153,7 @@ public final class MainActivity extends Activity implements Engine.Watcher, Rows
 
     private void openChat(long id) {
         chat = id;
+        agent = id == 0 ? Engine.prefs(this).getBoolean("agent", false) : base.agent(id);
         edited = 0;
         messages = id == 0 ? new ArrayList<>() : base.messages(id);
         ready.clear();
@@ -227,52 +177,41 @@ public final class MainActivity extends Activity implements Engine.Watcher, Rows
     }
 
     /** Модель начинает читать вопрос, пока его набирают */
-    private void typed() {
-        showTask();
-        String s = input.getText().toString();
-        if (!s.trim().isEmpty()) engine.typing(chat, edited, s, depth());
+    @Override public void typed() {
+        mode();
+        buttons();
+        String s = ask.text();
+        if (!s.trim().isEmpty()) engine.typing(chat, edited, s, ask.depth());
     }
 
-    /** Под какую задачу настроена модель. Когда её узнают по вопросу, видно, что вышло */
-    private void showTask() {
+    private void mode() {
         List<String> all = new ArrayList<>();
         for (Base.Message m : messages) if (m.user) all.add(m.text);
-        if (input.length() > 0) all.add(input.getText().toString());
-        Preset set = Preset.chosen(Engine.prefs(this)), now = Preset.of(Engine.prefs(this), all);
-        boolean auto = set == Preset.AUTO;
-        String name = now.name.toLowerCase(Locale.ROOT);
-        task.setText(!auto ? now.name : now == Preset.USUAL ? "Авто" : "Авто: " + name);
-        task.setContentDescription("Настройки под задачу" + (auto ? ", по вопросу: " : ": ") + name);
-        task.setTextColor(auto ? look.dim : look.link);
-        task.setBackground(look.press(look.round(auto ? 0 : Look.fade(look.gold, 0.2f), 20), 20));
+        if (!ask.text().isEmpty()) all.add(ask.text());
+        ask.mode(agent, all);
     }
 
-    private boolean thinks() { return Engine.prefs(this).getBoolean("think", false); }
-
-    /** Глубина размышлений: 0 - отвечать сразу */
-    private int depth() { return thinks() ? Engine.prefs(this).getInt("depth", 45) : 0; }
-
-    /** Клавиша Enter: начинает новую строку или отправляет вопрос */
-    private void enter() {
-        int text = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES;
-        boolean sends = Engine.prefs(this).getBoolean("enter", false);
-        input.setInputType(text | InputType.TYPE_TEXT_FLAG_MULTI_LINE); // длинный вопрос переносится по строкам в любом случае
-        if (sends) input.setRawInputType(text);                         // а клавиатура вместо переноса покажет отправку
-        input.setImeOptions(sends ? EditorInfo.IME_ACTION_SEND : EditorInfo.IME_ACTION_UNSPECIFIED);
-        input.setMaxLines(7);
+    /** Действия включаются на весь разговор: модель узнаёт о них в самом его начале. Поэтому в начатом разговоре кнопка открывает новый */
+    @Override public void agent() {
+        boolean on = !agent;
+        Engine.prefs(this).edit().putBoolean("agent", on).apply();
+        if (on && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) // иначе свёрнутое приложение не сможет позвать хозяина
+            requestPermissions(new String[] { Manifest.permission.POST_NOTIFICATIONS }, 0);
+        if (chat != 0) say(on ? "Новый разговор с действиями" : "Новый разговор без действий");
+        openChat(0);
     }
 
-    private void send() {
+    @Override public void send() {
         if (engine.busy()) {
             if (engine.chat() == chat) engine.stop(); else say("Дождитесь ответа в другом разговоре");
             return;
         }
-        String s = input.getText().toString().trim();
+        String s = ask.text().trim();
         if (s.isEmpty()) return;
         if (!Engine.model(this).canRead()) { say("Сначала скачайте модель"); return; }
         if (chat == 0) {
             String name = s.replaceAll("\\s+", " ");
-            chat = base.newChat(name.length() > 60 ? name.substring(0, 60).trim() + "…" : name);
+            chat = base.newChat(name.length() > 60 ? name.substring(0, 60).trim() + "…" : name, agent);
             title.setText(name);
         }
         if (edited != 0) base.cut(chat, edited);
@@ -282,18 +221,19 @@ public final class MainActivity extends Activity implements Engine.Watcher, Rows
         m.user = true;
         m.text = s;
         base.put(chat, m);
-        input.setText("");
+        ask.input.setText("");
         hideKeys(); // ответ удобнее читать на весь экран
-        ask();
+        answer();
     }
 
     /** Ответить на последний вопрос */
-    private void ask() {
+    private void answer() {
         messages = base.messages(chat);
-        showTask();
+        for (Base.Message m : messages.subList(messages.size() - 1, messages.size())) m.steps.clear(); // отвечаем заново: прежние действия остались в журнале
+        mode();
         openedLive = null;
         live = Collections.emptyList();
-        engine.ask(chat, depth());
+        engine.ask(chat, ask.depth());
         Keeper.start(this);
         refresh();
         list.setSelection(rows.getCount() - 1);
@@ -303,7 +243,7 @@ public final class MainActivity extends Activity implements Engine.Watcher, Rows
         if (engine.busy() || messages.isEmpty()) return;
         Base.Message m = messages.get(messages.size() - 1);
         if (!m.user) base.cut(chat, m.id);
-        ask();
+        answer();
     }
 
     @Override public void thought(Row r) {
@@ -323,9 +263,9 @@ public final class MainActivity extends Activity implements Engine.Watcher, Rows
         });
         if (r.kind == Row.QUESTION && r.last && !engine.busy()) p.getMenu().add("Изменить вопрос").setOnMenuItemClickListener(i -> {
             edit(r.message.id);
-            input.setText(r.message.text);
-            input.setSelection(input.length());
-            input.requestFocus();
+            ask.input.setText(r.message.text);
+            ask.input.setSelection(ask.input.length());
+            ask.input.requestFocus();
             return true;
         });
         p.show();
@@ -343,7 +283,7 @@ public final class MainActivity extends Activity implements Engine.Watcher, Rows
     }
 
     private void hideKeys() {
-        getSystemService(InputMethodManager.class).hideSoftInputFromWindow(input.getWindowToken(), 0);
+        getSystemService(InputMethodManager.class).hideSoftInputFromWindow(ask.getWindowToken(), 0);
         page.requestFocus(); // иначе клавиатура выедет сама при возвращении в приложение
     }
 
@@ -358,17 +298,7 @@ public final class MainActivity extends Activity implements Engine.Watcher, Rows
         refresh();
     }
 
-    private void buttons() {
-        boolean here = engine.busy() && engine.chat() == chat, can = here || input.getText().toString().trim().length() > 0;
-        send.setImageResource(here ? R.drawable.stop : R.drawable.send);
-        send.setContentDescription(here ? "Остановить" : "Отправить");
-        send.setImageTintList(android.content.res.ColorStateList.valueOf(can ? look.onGold : look.dim));
-        send.setBackground(look.press(look.round(can ? look.gold : look.line, 21), 21));
-        boolean on = thinks();
-        think.setTextColor(on ? look.link : look.dim);
-        think.setBackground(look.press(look.round(on ? Look.fade(look.gold, 0.2f) : 0, 20), 20));
-        think.setContentDescription(on ? "Думать перед ответом: включено" : "Думать перед ответом: выключено");
-    }
+    private void buttons() { ask.buttons(engine.busy() && engine.chat() == chat); }
 
     private void refresh() {
         List<Row> all = new ArrayList<>();
@@ -386,10 +316,11 @@ public final class MainActivity extends Activity implements Engine.Watcher, Rows
         if (now != null) {
             List<Row> next = now.words > 0 ? build(now, false, true) : new ArrayList<>();
             for (int i = 0; i < next.size() && i < live.size(); i++) if (live.get(i).same(next.get(i))) next.set(i, live.get(i)); // нетронутые строки не перерисовываются
+            for (Base.Step x : now.steps) all.add(step(x, liveMessage(now)));
             all.addAll(live = next);
             int s = engine.state();
             if (s != Engine.WRITING) part = engine.percent() / 100f;
-            wait = s == Engine.LOADING ? "Загружаю модель" : s == Engine.RECALLING ? "Перечитываю разговор" : s == Engine.READING ? "Читаю вопрос" : Engine.prefs(this).getBoolean("numbers", true) ? engine.numbers() : "";
+            wait = engine.agent.asks() ? "Жду вашего разрешения" : s == Engine.LOADING ? "Загружаю модель" : s == Engine.RECALLING ? "Перечитываю разговор" : s == Engine.READING ? "Читаю вопрос" : Engine.prefs(this).getBoolean("numbers", true) ? engine.numbers() : "";
             all.add(new Row(Row.WAIT, "", ""));
         } else if (!messages.isEmpty() && messages.get(messages.size() - 1).user) { // вопрос без ответа: остановили или что-то случилось
             Row r = new Row(Row.FOOT, "", "");
@@ -403,7 +334,7 @@ public final class MainActivity extends Activity implements Engine.Watcher, Rows
         String error = engine.error();
         boolean none = all.isEmpty();
         hello.setVisibility(none ? View.VISIBLE : View.GONE);
-        if (none) hello.show(error);
+        if (none) hello.show(error, agent);
         if (error != null && !none && !engine.busy() && !error.equals(told)) { told = error; Toast.makeText(this, error, Toast.LENGTH_LONG).show(); }
         if (error == null) told = null;
         buttons();
@@ -415,9 +346,10 @@ public final class MainActivity extends Activity implements Engine.Watcher, Rows
         List<Row> r = new ArrayList<>();
         if (m.user) {
             r.add(new Row(Row.QUESTION, m.text, m.text));
+            for (Base.Step x : m.steps) r.add(step(x, m));
         } else {
             if (!m.thought.isEmpty()) {
-                boolean open = isLive ? openedLive != null ? openedLive : m.text.isEmpty() : opened.contains(m.id);
+                boolean open = isLive ? openedLive != null ? openedLive : m.text.isEmpty() && !agent : opened.contains(m.id);
                 String t = m.thought.trim();
                 if (isLive && t.length() > 1200) t = "…" + t.substring(t.length() - 1200); // пока думает, видно только последнее
                 Row h = new Row(Row.THOUGHT, open ? t : "", isLive && m.text.isEmpty() ? "Думает" : "Размышления");
@@ -426,12 +358,29 @@ public final class MainActivity extends Activity implements Engine.Watcher, Rows
                 r.add(h);
             }
             r.addAll(Markdown.rows(m.text, look, isLive));
-            if (!isLive) r.add(new Row(Row.FOOT, "", ""));
+            if (!isLive) r.add(new Row(Row.FOOT, "", idle(m) ? "Действий не было" : ""));
         }
         for (Row x : r) { x.message = isLive ? null : m; x.last = last; }
         if (isLive) for (Row x : r) x.message = liveMessage(m);
         return r;
     }
+
+    /** Модель ответила, ничего не сделав. Об этом говорит само приложение: она может и пообещать, и забыть */
+    private boolean idle(Base.Message m) {
+        int i = messages.indexOf(m);
+        return agent && i > 0 && messages.get(i - 1).steps.isEmpty();
+    }
+
+    private Row step(Base.Step s, Base.Message m) {
+        Row r = new Row(Row.STEP, s.detail, s.title);
+        r.message = m;
+        r.step = s.id;
+        r.level = s.state;
+        r.note = s.end();
+        return r;
+    }
+
+    @Override public void allow(Row r, boolean yes) { engine.agent.allow(r.step, yes); }
 
     /** У строк живого ответа общее сообщение: иначе каждая казалась бы изменившейся */
     private Base.Message liveMessage(Base.Message m) {

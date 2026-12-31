@@ -24,6 +24,24 @@ final class Base extends SQLiteOpenHelper {
         boolean user;
         String text = "", thought = "";
         int words, millis, first, end; // сколько слов модели, за сколько мс, мс до первого слова, чем кончилось
+        List<Step> steps = new ArrayList<>(); // у вопроса - что модель делала на телефоне, чтобы на него ответить
+    }
+
+    /** Действие на телефоне. Они же составляют журнал: он остаётся, и когда разговор удалён */
+    static final class Step {
+        static final int WAITS = 0, DONE = 1, REFUSED = 2, FAILED = 3, AGREED = 4;
+        static final String NO = "Хозяин отказался. Действие не выполнено";
+        long id, time;
+        int state;
+        String name = "", args = "", title = "", detail = "", result = ""; // вызов, как его написала модель; что показали хозяину; что ответили модели
+
+        /** Чем кончилось, для хозяина */
+        String end() {
+            if (state == WAITS) return "";
+            if (state == AGREED) return "Разрешено";
+            if (state == REFUSED) return "Не разрешено";
+            return result.length() <= 160 && result.indexOf('\n') < 0 ? result : state == DONE ? "Сделано" : "Не получилось";
+        }
     }
 
     private static Base one;
@@ -44,6 +62,15 @@ final class Base extends SQLiteOpenHelper {
         db.execSQL("CREATE INDEX by_chat ON messages(chat, id)");
     }
 
+    /** Эти таблицы появились позже. Номер версии прежний, чтобы и старое приложение открывало те же разговоры */
+    @Override public void onOpen(SQLiteDatabase db) {
+        if (db.isReadOnly()) return;
+        db.execSQL("CREATE TABLE IF NOT EXISTS agents(chat INTEGER PRIMARY KEY REFERENCES chats(id) ON DELETE CASCADE)"); // разговоры, в которых модель может действовать
+        db.execSQL("CREATE TABLE IF NOT EXISTS steps(id INTEGER PRIMARY KEY AUTOINCREMENT, question INTEGER NOT NULL, time INTEGER NOT NULL, state INTEGER NOT NULL, "
+                + "name TEXT NOT NULL, args TEXT NOT NULL, title TEXT NOT NULL, detail TEXT NOT NULL, result TEXT NOT NULL)");
+        db.execSQL("CREATE INDEX IF NOT EXISTS by_question ON steps(question)");
+    }
+
     @Override public void onUpgrade(SQLiteDatabase db, int from, int to) {}
 
     List<Chat> chats() {
@@ -58,11 +85,17 @@ final class Base extends SQLiteOpenHelper {
         return list;
     }
 
-    long newChat(String title) {
+    long newChat(String title, boolean agent) {
         ContentValues v = new ContentValues();
         v.put("title", title);
         v.put("time", System.currentTimeMillis());
-        return getWritableDatabase().insertOrThrow("chats", null, v);
+        long id = getWritableDatabase().insertOrThrow("chats", null, v);
+        if (agent) getWritableDatabase().execSQL("INSERT INTO agents VALUES(" + id + ")");
+        return id;
+    }
+
+    boolean agent(long chat) {
+        try (Cursor c = getReadableDatabase().rawQuery("SELECT 1 FROM agents WHERE chat=" + chat, null)) { return c.moveToFirst(); }
     }
 
     void rename(long chat, String title) {
@@ -83,8 +116,40 @@ final class Base extends SQLiteOpenHelper {
                 list.add(m);
             }
         }
+        if (agent(chat)) for (Message m : list) if (m.user) m.steps = steps("WHERE question=" + m.id + " ORDER BY id");
         return list;
     }
+
+    private List<Step> steps(String which) {
+        List<Step> list = new ArrayList<>();
+        try (Cursor c = getReadableDatabase().rawQuery("SELECT id, time, state, name, args, title, detail, result FROM steps " + which, null)) {
+            while (c.moveToNext()) {
+                Step s = new Step();
+                s.id = c.getLong(0); s.time = c.getLong(1); s.state = c.getInt(2);
+                s.name = c.getString(3); s.args = c.getString(4); s.title = c.getString(5); s.detail = c.getString(6); s.result = c.getString(7);
+                if (s.state == Step.WAITS) { s.state = Step.REFUSED; s.result = Step.NO; } // приложение закрыли раньше, чем хозяин ответил
+                if (s.state == Step.AGREED) { s.state = Step.FAILED; s.result = "Приложение закрылось раньше, чем стало известно, что получилось"; }
+                list.add(s);
+            }
+        }
+        return list;
+    }
+
+    /** Последние действия, от новых к старым */
+    List<Step> journal(int most) { return steps("ORDER BY id DESC LIMIT " + most); }
+
+    void clearJournal() { getWritableDatabase().delete("steps", null, null); }
+
+    /** Записать действие: у нового id = 0 */
+    void put(long question, Step s) {
+        ContentValues v = new ContentValues();
+        v.put("question", question); v.put("time", s.time); v.put("state", s.state); v.put("name", s.name); v.put("args", s.args);
+        v.put("title", s.title); v.put("detail", s.detail); v.put("result", s.result);
+        if (s.id != 0) getWritableDatabase().update("steps", v, "id=" + s.id, null); else s.id = getWritableDatabase().insertOrThrow("steps", null, v);
+    }
+
+    /** На вопрос отвечают заново: прежние действия остаются только в журнале */
+    void forgetSteps(long question) { getWritableDatabase().execSQL("UPDATE steps SET question=0 WHERE question=" + question); }
 
     /** Записать новое сообщение или дописать прежнее: у нового id = 0 */
     void put(long chat, Message m) {

@@ -10,7 +10,8 @@
 class Vocab {
 public:
     // Служебные знаки: из них строится разговор
-    enum : int32_t { USER = 200000, MODEL = 200001, SYSTEM = 200002, TEXT = 200004, STOP = 200006, THINK = 200008, END = 200010 };
+    enum : int32_t { USER = 200000, MODEL = 200001, SYSTEM = 200002, TOOL = 200003, TEXT = 200004, STOP = 200006, THINK = 200008, END = 200010,
+                     TOOLS = 200024, CALL = 200049 }; // TOOLS - список инструментов, CALL - модель вызывает один из них
     static constexpr int32_t WORDS = 199998; // дальше только служебные
 
     void load(const Gguf & file) {

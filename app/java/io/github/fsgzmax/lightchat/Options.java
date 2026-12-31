@@ -50,6 +50,10 @@ public final class Options extends Page {
         text("Указания модели", "system", "Например: называй меня по имени и отвечай простыми словами", "Модель помнит их в каждом новом разговоре");
         action("Настройки модели", "Температура, top-p, min-p, штрафы за повторы, контекст, длина ответа", () -> startActivity(new Intent(this, Tuning.class)));
 
+        card("Действия на телефоне");
+        action("Журнал действий", "Что модель делала и что вы не разрешили", () -> startActivity(new Intent(this, Journal.class)));
+        action("Заметки", "Обычные текстовые файлы в папке «Документы/Лёгкий чат»", null);
+
         card("Экран");
         choice("Размер текста", "size", 100, new int[] { 88, 100, 115, 132 }, new String[] { "Мелкий", "Обычный", "Крупный", "Большой" }, null, this::recreate);
         choice("Тема", "theme", UiModeManager.MODE_NIGHT_AUTO, new int[] { UiModeManager.MODE_NIGHT_AUTO, UiModeManager.MODE_NIGHT_NO, UiModeManager.MODE_NIGHT_YES },
@@ -74,7 +78,7 @@ public final class Options extends Page {
 
     private void clear() {
         if (engine.busy()) { say("Сначала дождитесь ответа"); return; }
-        new AlertDialog.Builder(this).setTitle("Удалить все разговоры?").setMessage("Вернуть их будет нельзя.").setNegativeButton("Отмена", null)
+        new AlertDialog.Builder(this).setTitle("Удалить все разговоры?").setMessage("Вернуть их будет нельзя. Журнал действий останется.").setNegativeButton("Отмена", null)
                 .setPositiveButton("Удалить", (d, i) -> { engine.clear(); say("Разговоры удалены"); }).show();
     }
 

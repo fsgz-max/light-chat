@@ -7,6 +7,15 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <!-- Действия модели: будильник и таймер. Каждое сначала разрешает хозяин (Agent.java) -->
+    <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <queries> <!-- чтобы открыть приложение по названию, нужно видеть, какие есть -->
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+    </queries>
     <application android:label="Лёгкий чат" android:icon="@mipmap/icon" android:theme="@style/App"
         android:allowBackup="false" android:extractNativeLibs="false" android:largeHeap="false" android:enableOnBackInvokedCallback="true">
         <uses-native-library android:name="libOpenCL.so" android:required="false" />
@@ -20,6 +29,8 @@
         <activity android:name=".Options" android:exported="false" android:label="Настройки" android:windowSoftInputMode="adjustResize|stateHidden"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation" />
         <activity android:name=".Tuning" android:exported="false" android:label="Настройки модели" android:windowSoftInputMode="adjustResize|stateHidden"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation" />
+        <activity android:name=".Journal" android:exported="false" android:label="Журнал действий"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation" />
         <service android:name=".Keeper" android:exported="false" android:foregroundServiceType="specialUse">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Дописать ответ, если приложение свернули" />

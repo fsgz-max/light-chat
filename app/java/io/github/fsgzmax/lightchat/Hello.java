@@ -27,6 +27,7 @@ final class Hello extends ScrollView {
     private final Ring ring;
     private final TextView title, text, main, second, small;
     private String error;
+    private boolean agent;
     private final Runnable tick = this::update;
 
     Hello(Context c, Look look) {
@@ -79,9 +80,10 @@ final class Hello extends ScrollView {
         s.append(text).setSpan(new URLSpan(to), from, s.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
     }
 
-    /** error - что случилось с моделью, или null */
-    void show(String error) {
+    /** error - что случилось с моделью, или null; agent - в этом разговоре модель может действовать на телефоне */
+    void show(String error, boolean agent) {
         this.error = error;
+        this.agent = agent;
         update();
     }
 
@@ -100,7 +102,7 @@ final class Hello extends ScrollView {
         fetch.look();
         if (Engine.model(getContext()).canRead()) {
             ring.words(-1);
-            say(null, error != null ? error : "Модель работает прямо в телефоне.\nИнтернет ей не нужен.");
+            say(null, error != null ? error : agent ? "Поставлю будильник или таймер, открою приложение, запишу заметку, подготовлю событие в календаре.\nКаждое действие сначала покажу вам." : "Модель работает прямо в телефоне.\nИнтернет ей не нужен.");
             press(main, null, null, false);
             press(second, null, null, false);
             small.setVisibility(GONE);

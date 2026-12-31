@@ -7,11 +7,12 @@
 
 class Chat {
 public:
-    enum Kind { ANSWER, THOUGHT, PROGRESS }; // PROGRESS: text - сколько процентов прочитано
+    enum Kind { ANSWER, THOUGHT, PROGRESS, CALL }; // PROGRESS: text - сколько процентов прочитано; CALL: вызовы инструментов в JSON, каждый на своей строке
     enum End  { DONE, STOPPED, FULL, LOOP, LONG }; // сам закончил; остановили; кончилась память разговора; зациклился; дошёл до заданной длины
     struct Settings {
         int   think   = 0;    // сколько размышлять перед ответом, в сотых: 0 - отвечать сразу; уровни создателей модели - 20, 45 и 80, у каждого свой предел
         int   most    = 0;    // самый длинный ответ, слов; 0 - любой
+        std::string now;      // не пусто - в разговоре есть инструменты, и перед вопросом модели говорят это: который час
         bool  endless = true; // когда память разговора кончится, забывать его начало; иначе остановиться
         Taste taste;          // как выбирать слова
     };
@@ -22,10 +23,16 @@ public:
     Chat(Model & model, const Vocab & vocab);
 
     // Новый разговор. Начало у всех разговоров одно и то же: прочитанное однажды берётся из файла в папке cache
-    void start(const std::string & system, int think, const std::string & cache);
+    // tools - описание инструментов в JSON, если они есть
+    void start(const std::string & system, int think, const std::string & cache, const std::string & tools = "");
     // Прошлое сообщение: для разговоров, чьё состояние не сохранилось
     void add(bool user, const std::string & text);
+    // Прошлый вызов инструмента и что он вернул
+    void step(const std::string & name, const std::string & call, const std::string & result);
     Result ask(const std::string & question, const Settings & s, const Listener & on);
+    // Ответ кончился вызовом инструментов: сказать, что вернул каждый, и продолжить
+    void result(const std::string & name, const std::string & text);
+    Result proceed(const Settings & s, const Listener & on);
     // Вопрос ещё набирают: прочитать его готовое начало, чтобы после отправки ответ пошёл почти сразу.
     // За один вызов читает немного; true - осталось что читать
     bool draft(const std::string & text, const Settings & s);
@@ -49,7 +56,8 @@ private:
     void    effort(int think);
     Mark    here() const { return { m.length(), mode, todo, m.conv_state() }; }
     bool    back(const Mark & to);
-    std::vector<int32_t> question(const Mark & from, const std::string & text, int think, bool whole);
+    std::vector<int32_t> question(const Mark & from, const std::string & text, const Settings & s, bool whole);
+    Result  speak(const Settings & s, const Listener & on, int asked);
     void    forget();           // забыть недописанный вопрос
     int     room(const Settings & s) const; // сколько слов ещё можно прочесть и написать
     void    shorten(int most);

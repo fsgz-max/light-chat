@@ -92,12 +92,18 @@ FN(void, close)(JNIEnv *, jclass, jlong h) {
     s->remember();
 }
 
-FN(void, start)(JNIEnv * env, jclass, jlong h, jbyteArray system, jint think) {
+FN(void, start)(JNIEnv * env, jclass, jlong h, jbyteArray system, jint think, jbyteArray tools) {
     Session & s = *(Session *) h;
-    guard(env, [&] { s.model.take_cores(); s.chat->start(text(env, system), think, s.cache); });
+    guard(env, [&] { s.model.take_cores(); s.chat->start(text(env, system), think, s.cache, text(env, tools)); });
 }
 
 FN(void, add)(JNIEnv * env, jclass, jlong h, jboolean user, jbyteArray t) { ((Session *) h)->chat->add(user, text(env, t)); }
+
+FN(void, step)(JNIEnv * env, jclass, jlong h, jbyteArray name, jbyteArray call, jbyteArray result) {
+    ((Session *) h)->chat->step(text(env, name), text(env, call), text(env, result));
+}
+
+FN(void, result)(JNIEnv * env, jclass, jlong h, jbyteArray name, jbyteArray t) { ((Session *) h)->chat->result(text(env, name), text(env, t)); }
 
 // Как писать следующие ответы (что значит каждое число, сказано в chat.h и pick.h)
 FN(void, tune)(JNIEnv *, jclass, jlong h, jfloat temperature, jint top_k, jfloat top_p, jfloat min_p,
@@ -108,21 +114,23 @@ FN(void, tune)(JNIEnv *, jclass, jlong h, jfloat temperature, jint top_k, jfloat
     s.endless = endless;
 }
 
-// Ответ: { чем кончилось, прочитано слов, написано слов, мс до первого слова, мс на ответ }
-FN(jintArray, ask)(JNIEnv * env, jclass, jlong h, jbyteArray question, jint think, jobject sink) {
+// Ответ: { чем кончилось, прочитано слов, написано слов, мс до первого слова, мс на ответ }. Без вопроса - продолжить после вызова инструментов
+FN(jintArray, ask)(JNIEnv * env, jclass, jlong h, jbyteArray question, jint think, jbyteArray now, jobject sink) {
     Session & s = *(Session *) h;
     const jmethodID put = env->GetMethodID(env->GetObjectClass(sink), "put", "(I[B)V");
     return guard(env, [&]() -> jintArray {
         s.stop = false;
         s.model.take_cores();
         s.set.think = think;
-        const Chat::Result r = s.chat->ask(text(env, question), s.set, [&](Chat::Kind kind, const std::string & t) {
+        s.set.now = text(env, now);
+        const Chat::Listener on = [&](Chat::Kind kind, const std::string & t) {
             jbyteArray a = env->NewByteArray(t.size());
             env->SetByteArrayRegion(a, 0, t.size(), (const jbyte *) t.data());
             env->CallVoidMethod(sink, put, (jint) kind, a);
             env->DeleteLocalRef(a);
             return !s.stop && !env->ExceptionCheck();
-        });
+        };
+        const Chat::Result r = question ? s.chat->ask(text(env, question), s.set, on) : s.chat->proceed(s.set, on);
         const jint v[5] = { r.end, r.read, r.words, (jint) (r.first*1000), (jint) (r.seconds*1000) };
         jintArray out = env->NewIntArray(5);
         env->SetIntArrayRegion(out, 0, 5, v);
@@ -131,11 +139,12 @@ FN(jintArray, ask)(JNIEnv * env, jclass, jlong h, jbyteArray question, jint thin
 }
 
 // Прочитать начало вопроса, который ещё набирают. true - осталось что читать
-FN(jboolean, draft)(JNIEnv * env, jclass, jlong h, jbyteArray t, jint think) {
+FN(jboolean, draft)(JNIEnv * env, jclass, jlong h, jbyteArray t, jint think, jbyteArray now) {
     Session & s = *(Session *) h;
     return guard(env, [&]() -> jboolean {
         s.model.take_cores();
         s.set.think = think;
+        s.set.now = text(env, now);
         return s.chat->draft(text(env, t), s.set);
     });
 }

@@ -37,6 +37,7 @@ final class Engine {
     private final Handler main = new Handler(Looper.getMainLooper()), work;
     private final File states, cache;
     private final Heat heat;
+    final Agent agent;
 
     // Видно экрану (меняется под замком this)
     private int state = CLOSED, percent;
@@ -46,8 +47,8 @@ final class Engine {
     private Watcher watcher;
     private boolean posted;
     private int screens, budget;                             // сколько наших экранов на виду; сколько памяти получили эксперты, МБ
-    private boolean alone;
-    private long began;                                      // когда пошли слова ответа
+    private boolean alone;                                   // считает один процессор
+    private long began, paused;                              // когда пошли слова ответа и когда он прервался ради действия
 
     // Только для потока движка, кроме handle: по нему экран просит остановиться
     private volatile long handle;
@@ -64,6 +65,7 @@ final class Engine {
         prefs = prefs(c);
         if (prefs.contains("mood")) prefs.edit().putInt(Knob.TEMPERATURE.key, prefs.getInt("mood", 6) * 10).remove("mood").apply(); // так температуру хранила версия 1.1
         heat = new Heat(app);
+        agent = new Agent(app, base);
         states = new File(c.getNoBackupFilesDir(), "states");
         cache = new File(c.getNoBackupFilesDir(), "start");
         states.mkdirs();
@@ -98,12 +100,14 @@ final class Engine {
         if (reply == null || chat != inChat) return null;
         Base.Message m = new Base.Message();
         m.id = reply.id; m.text = reply.text; m.thought = reply.thought; m.words = reply.words;
+        m.steps = new ArrayList<>(reply.steps);
         return m;
     }
 
     /** Приложение на экране: загрузить модель заранее, чтобы первый вопрос не ждал */
     void warm() {
         synchronized (this) { screens++; }
+        Keeper.say(app);
         work.removeCallbacks(sleep);
         work.post(() -> { try { if (model(app).canRead()) open(); } catch (Exception e) { miss(e); } }); // а модели может ещё не быть: её предложит скачать начальный экран
     }
@@ -125,6 +129,7 @@ final class Engine {
     /** Приложение свернули: если ничего не пишется, вернуть память телефону */
     void rest() {
         synchronized (this) { if (--screens > 0) return; } // открыт другой наш экран
+        Keeper.say(app);
         later();
     }
 
@@ -132,6 +137,8 @@ final class Engine {
         work.removeCallbacks(sleep);
         work.postDelayed(sleep, IDLE_MS);
     }
+
+    static final int AGENT = -1; // вместо глубины размышлений: разговор, в котором модель действует на телефоне. Сколько думать, она решает сама
 
     /** Ответить на последнее сообщение разговора */
     void ask(long id, int think) {
@@ -142,6 +149,7 @@ final class Engine {
             percent = 0;
             error = null;
             stopped = false;
+            agent.begin();
             reply = new Base.Message();
         }
         tell();
@@ -153,6 +161,7 @@ final class Engine {
     void stop() {
         stopped = true;
         synchronized (this) { if (handle != 0) Core.stop(handle); }
+        agent.stop();
     }
 
     /** Настройки могли измениться. Для некоторых модель нужно загрузить заново, а новый, ещё не отправленный разговор - начать с новыми указаниями */
@@ -205,7 +214,7 @@ final class Engine {
 
     private final Runnable sleep = () -> { if (!busy() && !shown()) close(); };
 
-    private synchronized boolean shown() { return screens > 0; }
+    synchronized boolean shown() { return screens > 0; }
 
     private final Runnable ahead = this::readAhead;
 
@@ -223,7 +232,7 @@ final class Engine {
             recall(id, all.isEmpty() ? 0 : all.get(all.size() - 1).id, all, think);
             Core.effort(handle, 4, true, 600); // спешить некуда: вопрос ещё не дописан
             tune(Preset.chosen(prefs)); // задача станет ясна, когда вопрос допишут, а на чтение она не влияет
-            if (Core.draft(handle, bytes(text.stripLeading()), think)) work.post(ahead); // понемногу: если нажмут «Отправить», ждать недолго
+            if (Core.draft(handle, bytes(text.stripLeading()), Math.max(think, 0), now(think))) work.post(ahead); // понемногу: если нажмут «Отправить», ждать недолго
         } catch (Exception e) {
             miss(e);
         }
@@ -380,9 +389,14 @@ final class Engine {
         if (last != 0 && Core.load(handle, file(id, last).getPath())) return;
         inThink = think;
         inOrders = instructions(prefs);
-        Core.start(handle, bytes(inOrders), think);
-        for (Base.Message m : old) Core.add(handle, m.user, bytes(m.text));
+        if (think == AGENT) Core.start(handle, bytes((Phone.ORDERS + "\n" + inOrders).trim()), 0, bytes(Phone.TOOLS)); else Core.start(handle, bytes(inOrders), think, null);
+        for (Base.Message m : old) {
+            Core.add(handle, m.user, bytes(m.text));
+            for (Base.Step s : m.steps) Core.step(handle, bytes(s.name), bytes(s.args), bytes(s.result));
+        }
     }
+
+    private static byte[] now(int think) { return think == AGENT ? bytes(Phone.now()) : null; }
 
     private void answer(long id, int think) {
         Base.Message out;
@@ -402,7 +416,9 @@ final class Engine {
             List<String> questions = new ArrayList<>();
             for (Base.Message m : all) if (m.user) questions.add(m.text);
             questions.add(question.text);
-            tune(Preset.of(prefs, questions));
+            tune(think == AGENT ? Preset.AGENT : Preset.of(prefs, questions));
+            StringBuilder calls = new StringBuilder();
+            if (think == AGENT) base.forgetSteps(question.id);
             Core.Sink sink = (kind, b) -> {
                 String s = new String(b, StandardCharsets.UTF_8);
                 boolean first = kind != Core.PROGRESS && out.words == 0;
@@ -411,9 +427,11 @@ final class Engine {
                         percent = Integer.parseInt(s);
                     } else {
                         if (first) began = System.currentTimeMillis();
+                        if (paused != 0) began += System.currentTimeMillis() - paused; // пока хозяин думал, модель не писала
+                        paused = 0;
                         reply.words++;
                         state = WRITING;
-                        if (kind == Core.THOUGHT) reply.thought = thought.append(s).toString(); else reply.text = text.append(s).toString();
+                        if (kind == Core.THOUGHT) reply.thought = thought.append(s).toString(); else if (kind == Core.CALL) calls.append(s); else reply.text = text.append(s).toString();
                     }
                 }
                 tell();
@@ -428,7 +446,18 @@ final class Engine {
                     base.put(id, out);
                 }
             };
-            int[] r = stopped ? new int[] { Core.STOPPED, 0, 0, 0, 0 } : Core.ask(handle, bytes(question.text), think, sink);
+            int[] r = stopped ? new int[] { Core.STOPPED, 0, 0, 0, 0 } : Core.ask(handle, bytes(question.text), Math.max(think, 0), now(think), sink);
+            for (int n = 0; calls.length() > 0 && r[0] == Core.DONE; n++) {
+                String now = calls.toString();
+                paused = System.currentTimeMillis();
+                calls.setLength(0);
+                for (Base.Step s : agent.act(question.id, now, x -> { synchronized (this) { if (!out.steps.contains(x)) out.steps.add(x); } tell(); }))
+                    Core.result(handle, bytes(s.name), bytes(s.result));
+                if (stopped || n == Agent.ROUNDS) { r[0] = stopped ? Core.STOPPED : Core.LOOP; break; }
+                synchronized (this) { state = READING; percent = 0; for (StringBuilder b : List.of(thought, text)) if (b.length() > 0) b.append("\n\n"); }
+                int[] next = Core.ask(handle, null, 0, now(think), sink);
+                r[0] = next[0]; r[2] += next[2]; r[4] += next[4];
+            }
             out.end = r[0]; out.words = r[2]; out.first = r[3]; out.millis = r[4];
             if (out.words > 0) base.put(id, out); // остановили до первого слова - вопрос остаётся без ответа
             if (out.end == Core.FULL && out.words == 0) { inChat = NONE; } else { inBefore = last; inLast = out.id != 0 ? out.id : question.id; dirty = out.id != 0; }

@@ -13,6 +13,8 @@ final class Preset {
             AUTO = new Preset("auto", "По вопросу", "Приложение узнаёт задачу само", 60, 95, 0, 0, 100, 0, 0),
             USUAL = new Preset(Guess.USUAL, "Обычные", "Так советуют создатели модели", 60, 95, 0, 0, 100, 0, 0),
             OWN = new Preset("own", "Свои", "Значения с ползунков");
+    /** Для действий на телефоне: здесь выдумка ни к чему. В списке её нет */
+    static final Preset AGENT = new Preset("agent", "Действия", "", 30, 90, 0, 0, 100, 0, 0);
     static final Preset[] ALL = {
             AUTO, USUAL,
             new Preset("code", "Код", "Программы, скрипты, ошибки", 30, 90, 0, 0, 100, 0, 0),
