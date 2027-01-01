@@ -7,10 +7,11 @@
 #   slide - разговор длиннее памяти: новое ложится на место забытого, а ответ до бита тот же
 #   pick  - выбор слова: каждая настройка против счёта по определению
 #   tok   - текст в слова модели: нужен для bench, same, steady и heat
+#   wiki  - поиск по файлу Википедии: wiki файл.zim < запросы
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT="$PWD"; . tests/tools.sh
 NAME="$1"; mkdir -p tests/out
-SRC=(engine/forward.cpp engine/load.cpp engine/moe.cpp engine/chat.cpp)
-if [ "$(uname -sm)" = "Darwin arm64" ]; then clang++ -std=c++20 -O3 -mcpu=apple-m2 -Iengine "tests/$NAME.cpp" "${SRC[@]}" engine/gpu-none.cpp -o "tests/out/$NAME"; fi
-"$PHONE_CXX" "${PHONE_FLAGS[@]}" -static-libstdc++ "tests/$NAME.cpp" "${SRC[@]}" engine/gpu.cpp -ldl -o "tests/out/$NAME-phone"
+SRC=(engine/forward.cpp engine/load.cpp engine/moe.cpp engine/chat.cpp wiki/*.cpp)
+if [ "$(uname -sm)" = "Darwin arm64" ]; then clang++ -std=c++20 -O3 -mcpu=apple-m2 -Iengine -Iwiki "tests/$NAME.cpp" "${SRC[@]}" engine/gpu-none.cpp -lz -o "tests/out/$NAME"; fi
+"$PHONE_CXX" "${PHONE_FLAGS[@]}" -Iwiki -static-libstdc++ "tests/$NAME.cpp" "${SRC[@]}" engine/gpu.cpp -ldl -lz -o "tests/out/$NAME-phone"

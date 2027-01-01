@@ -1,5 +1,6 @@
 // Мост между приложением и движком. Все вызовы, кроме stop, идут из одного потока приложения
 #include "chat.h"
+#include "wiki.h"
 #include <asm/hwcap.h>
 #include <jni.h>
 #include <sys/auxv.h>
@@ -115,7 +116,7 @@ FN(void, tune)(JNIEnv *, jclass, jlong h, jfloat temperature, jint top_k, jfloat
 }
 
 // Ответ: { чем кончилось, прочитано слов, написано слов, мс до первого слова, мс на ответ }. Без вопроса - продолжить после вызова инструментов
-FN(jintArray, ask)(JNIEnv * env, jclass, jlong h, jbyteArray question, jint think, jbyteArray now, jobject sink) {
+FN(jintArray, ask)(JNIEnv * env, jclass, jlong h, jbyteArray question, jint think, jbyteArray now, jbyteArray tool, jobject sink) {
     Session & s = *(Session *) h;
     const jmethodID put = env->GetMethodID(env->GetObjectClass(sink), "put", "(I[B)V");
     return guard(env, [&]() -> jintArray {
@@ -123,6 +124,8 @@ FN(jintArray, ask)(JNIEnv * env, jclass, jlong h, jbyteArray question, jint thin
         s.model.take_cores();
         s.set.think = think;
         s.set.now = text(env, now);
+        s.set.quick = tool;
+        s.set.tool = text(env, tool);
         const Chat::Listener on = [&](Chat::Kind kind, const std::string & t) {
             jbyteArray a = env->NewByteArray(t.size());
             env->SetByteArrayRegion(a, 0, t.size(), (const jbyte *) t.data());
@@ -158,3 +161,22 @@ FN(jint, length)(JNIEnv *, jclass, jlong h) { return ((Session *) h)->chat->leng
 FN(jboolean, save)(JNIEnv * env, jclass, jlong h, jstring file) { return ((Session *) h)->chat->save(path(env, file)); }
 FN(jboolean, load)(JNIEnv * env, jclass, jlong h, jstring file) { return ((Session *) h)->chat->load(path(env, file)); }
 FN(jstring, gpu)(JNIEnv * env, jclass, jlong h) { return env->NewStringUTF(((Session *) h)->model.gpu_name().c_str()); }
+
+// ---- Википедия: файл открывает и закрывает приложение ----
+
+static jbyteArray bytes(JNIEnv * env, const std::string & s) {
+    jbyteArray a = env->NewByteArray(s.size());
+    if (a) { env->SetByteArrayRegion(a, 0, s.size(), (const jbyte *) s.data()); }
+    return a;
+}
+
+FN(jbyteArray, find)(JNIEnv * env, jclass, jint fd, jbyteArray query, jint most) {
+    return guard(env, [&] { return bytes(env, Wiki(fd).find(text(env, query), most)); });
+}
+
+FN(jbyteArray, about)(JNIEnv * env, jclass, jint fd) {
+    return guard(env, [&] {
+        const Wiki w(fd);
+        return bytes(env, w.language + "\n" + w.date + "\n" + std::to_string(w.articles) + "\n" + w.title);
+    });
+}

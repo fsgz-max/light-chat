@@ -35,11 +35,15 @@ final class Base extends SQLiteOpenHelper {
         int state;
         String name = "", args = "", title = "", detail = "", result = ""; // вызов, как его написала модель; что показали хозяину; что ответили модели
 
+        /** Это поиск в Википедии: на телефоне он ничего не меняет и в журнал не попадает */
+        boolean found() { return name.equals(Wiki.FIND); }
+
         /** Чем кончилось, для хозяина */
         String end() {
             if (state == WAITS) return "";
             if (state == AGREED) return "Разрешено";
             if (state == REFUSED) return "Не разрешено";
+            if (state == DONE && found()) return Wiki.sources(result);
             return result.length() <= 160 && result.indexOf('\n') < 0 ? result : state == DONE ? "Сделано" : "Не получилось";
         }
     }
@@ -66,6 +70,7 @@ final class Base extends SQLiteOpenHelper {
     @Override public void onOpen(SQLiteDatabase db) {
         if (db.isReadOnly()) return;
         db.execSQL("CREATE TABLE IF NOT EXISTS agents(chat INTEGER PRIMARY KEY REFERENCES chats(id) ON DELETE CASCADE)"); // разговоры, в которых модель может действовать
+        db.execSQL("CREATE TABLE IF NOT EXISTS wikis(chat INTEGER PRIMARY KEY REFERENCES chats(id) ON DELETE CASCADE)"); // и те, где она ищет в Википедии
         db.execSQL("CREATE TABLE IF NOT EXISTS steps(id INTEGER PRIMARY KEY AUTOINCREMENT, question INTEGER NOT NULL, time INTEGER NOT NULL, state INTEGER NOT NULL, "
                 + "name TEXT NOT NULL, args TEXT NOT NULL, title TEXT NOT NULL, detail TEXT NOT NULL, result TEXT NOT NULL)");
         db.execSQL("CREATE INDEX IF NOT EXISTS by_question ON steps(question)");
@@ -85,17 +90,24 @@ final class Base extends SQLiteOpenHelper {
         return list;
     }
 
-    long newChat(String title, boolean agent) {
+    long newChat(String title, boolean agent, boolean wiki) {
         ContentValues v = new ContentValues();
         v.put("title", title);
         v.put("time", System.currentTimeMillis());
         long id = getWritableDatabase().insertOrThrow("chats", null, v);
         if (agent) getWritableDatabase().execSQL("INSERT INTO agents VALUES(" + id + ")");
+        if (wiki) wiki(id, true);
         return id;
     }
 
-    boolean agent(long chat) {
-        try (Cursor c = getReadableDatabase().rawQuery("SELECT 1 FROM agents WHERE chat=" + chat, null)) { return c.moveToFirst(); }
+    boolean agent(long chat) { return has("agents", chat); }
+
+    boolean wiki(long chat) { return has("wikis", chat); }
+
+    void wiki(long chat, boolean on) { getWritableDatabase().execSQL(on ? "INSERT OR IGNORE INTO wikis VALUES(" + chat + ")" : "DELETE FROM wikis WHERE chat=" + chat); }
+
+    private boolean has(String table, long chat) {
+        try (Cursor c = getReadableDatabase().rawQuery("SELECT 1 FROM " + table + " WHERE chat=" + chat, null)) { return c.moveToFirst(); }
     }
 
     void rename(long chat, String title) {
@@ -104,7 +116,15 @@ final class Base extends SQLiteOpenHelper {
         getWritableDatabase().update("chats", v, "id=" + chat, null);
     }
 
-    void delete(long chat) { getWritableDatabase().delete("chats", "id=" + chat, null); }
+    void delete(long chat) {
+        unfind("chat=" + chat);
+        getWritableDatabase().delete("chats", "id=" + chat, null);
+    }
+
+    /** Поиски исчезают вместе со своими вопросами: в журнале их нет */
+    private void unfind(String messages) { getWritableDatabase().delete("steps", FINDS + " AND question IN (SELECT id FROM messages WHERE " + messages + ")", null); }
+
+    private static final String FINDS = "name='" + Wiki.FIND + "'";
 
     List<Message> messages(long chat) {
         List<Message> list = new ArrayList<>();
@@ -116,7 +136,7 @@ final class Base extends SQLiteOpenHelper {
                 list.add(m);
             }
         }
-        if (agent(chat)) for (Message m : list) if (m.user) m.steps = steps("WHERE question=" + m.id + " ORDER BY id");
+        for (Message m : list) if (m.user) m.steps = steps("WHERE question=" + m.id + " ORDER BY id");
         return list;
     }
 
@@ -136,9 +156,9 @@ final class Base extends SQLiteOpenHelper {
     }
 
     /** Последние действия, от новых к старым */
-    List<Step> journal(int most) { return steps("ORDER BY id DESC LIMIT " + most); }
+    List<Step> journal(int most) { return steps("WHERE NOT " + FINDS + " ORDER BY id DESC LIMIT " + most); }
 
-    void clearJournal() { getWritableDatabase().delete("steps", null, null); }
+    void clearJournal() { getWritableDatabase().delete("steps", "NOT " + FINDS, null); }
 
     /** Записать действие: у нового id = 0 */
     void put(long question, Step s) {
@@ -149,7 +169,10 @@ final class Base extends SQLiteOpenHelper {
     }
 
     /** На вопрос отвечают заново: прежние действия остаются только в журнале */
-    void forgetSteps(long question) { getWritableDatabase().execSQL("UPDATE steps SET question=0 WHERE question=" + question); }
+    void forgetSteps(long question) {
+        unfind("id=" + question);
+        getWritableDatabase().execSQL("UPDATE steps SET question=0 WHERE question=" + question);
+    }
 
     /** Записать новое сообщение или дописать прежнее: у нового id = 0 */
     void put(long chat, Message m) {
@@ -175,8 +198,14 @@ final class Base extends SQLiteOpenHelper {
         }
     }
 
-    void clear() { getWritableDatabase().delete("chats", null, null); }
+    void clear() {
+        unfind("1");
+        getWritableDatabase().delete("chats", null, null);
+    }
 
     /** Удалить сообщения, начиная с этого */
-    void cut(long chat, long from) { getWritableDatabase().delete("messages", "chat=" + chat + " AND id>=" + from, null); }
+    void cut(long chat, long from) {
+        unfind("chat=" + chat + " AND id>=" + from);
+        getWritableDatabase().delete("messages", "chat=" + chat + " AND id>=" + from, null);
+    }
 }

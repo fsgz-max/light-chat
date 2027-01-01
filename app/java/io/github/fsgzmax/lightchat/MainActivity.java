@@ -50,6 +50,7 @@ public final class MainActivity extends Activity implements Engine.Watcher, Rows
 
     private long chat;                                             // 0 - новый разговор, которого ещё нет на диске
     private boolean agent;                                         // в этом разговоре модель может действовать на телефоне
+    private boolean wiki;                                          // и искать в Википедии
     private long edited;                                           // вопрос, который меняют: пока новый не отправлен, прежний с ответом остаётся на диске
     private List<Base.Message> messages = new ArrayList<>();
     private final Map<Long, List<Row>> ready = new HashMap<>();    // готовые строки дописанных сообщений
@@ -84,6 +85,7 @@ public final class MainActivity extends Activity implements Engine.Watcher, Rows
         for (Base.Chat h : base.chats()) gone &= h.id != chat;
         if (gone) { side.close(this); openChat(0); } // а разговоры удалили
         ask.enter();
+        wiki = finds(); // файлы могли подключить или убрать
         mode();
         onEngine();
     }
@@ -154,6 +156,7 @@ public final class MainActivity extends Activity implements Engine.Watcher, Rows
     private void openChat(long id) {
         chat = id;
         agent = id == 0 ? Engine.prefs(this).getBoolean("agent", false) : base.agent(id);
+        wiki = finds();
         edited = 0;
         messages = id == 0 ? new ArrayList<>() : base.messages(id);
         ready.clear();
@@ -181,14 +184,24 @@ public final class MainActivity extends Activity implements Engine.Watcher, Rows
         mode();
         buttons();
         String s = ask.text();
-        if (!s.trim().isEmpty()) engine.typing(chat, edited, s, ask.depth());
+        if (!s.trim().isEmpty()) engine.typing(chat, edited, s, ask.depth(), wiki);
     }
 
     private void mode() {
         List<String> all = new ArrayList<>();
         for (Base.Message m : messages) if (m.user) all.add(m.text);
         if (!ask.text().isEmpty()) all.add(ask.text());
-        ask.mode(agent, all);
+        ask.mode(agent, Wiki.all(this).isEmpty() ? null : wiki, all);
+    }
+
+    /** Ищет ли модель в Википедии в этом разговоре */
+    private boolean finds() { return !Wiki.all(this).isEmpty() && (chat == 0 ? Engine.prefs(this).getBoolean("wiki", true) : base.wiki(chat)); }
+
+    @Override public void wiki() {
+        wiki = !wiki;
+        Engine.prefs(this).edit().putBoolean("wiki", wiki).apply(); // и для новых разговоров
+        if (chat != 0) base.wiki(chat, wiki);
+        typed();
     }
 
     /** Действия включаются на весь разговор: модель узнаёт о них в самом его начале. Поэтому в начатом разговоре кнопка открывает новый */
@@ -211,7 +224,7 @@ public final class MainActivity extends Activity implements Engine.Watcher, Rows
         if (!Engine.model(this).canRead()) { say("Сначала скачайте модель"); return; }
         if (chat == 0) {
             String name = s.replaceAll("\\s+", " ");
-            chat = base.newChat(name.length() > 60 ? name.substring(0, 60).trim() + "…" : name, agent);
+            chat = base.newChat(name.length() > 60 ? name.substring(0, 60).trim() + "…" : name, agent, wiki);
             title.setText(name);
         }
         if (edited != 0) base.cut(chat, edited);
@@ -233,7 +246,7 @@ public final class MainActivity extends Activity implements Engine.Watcher, Rows
         mode();
         openedLive = null;
         live = Collections.emptyList();
-        engine.ask(chat, ask.depth());
+        engine.ask(chat, ask.depth(), wiki);
         Keeper.start(this);
         refresh();
         list.setSelection(rows.getCount() - 1);
@@ -319,8 +332,8 @@ public final class MainActivity extends Activity implements Engine.Watcher, Rows
             for (Base.Step x : now.steps) all.add(step(x, liveMessage(now)));
             all.addAll(live = next);
             int s = engine.state();
-            if (s != Engine.WRITING) part = engine.percent() / 100f;
-            wait = engine.agent.asks() ? "Жду вашего разрешения" : s == Engine.LOADING ? "Загружаю модель" : s == Engine.RECALLING ? "Перечитываю разговор" : s == Engine.READING ? "Читаю вопрос" : Engine.prefs(this).getBoolean("numbers", true) ? engine.numbers() : "";
+            if (s != Engine.WRITING && s != Engine.FINDING) part = engine.percent() / 100f;
+            wait = engine.agent.asks() ? "Жду вашего разрешения" : s == Engine.LOADING ? "Загружаю модель" : s == Engine.RECALLING ? "Перечитываю разговор" : s == Engine.READING ? now.steps.isEmpty() || agent ? "Читаю вопрос" : "Читаю найденное" : s == Engine.FINDING ? "Ищу в Википедии" : Engine.prefs(this).getBoolean("numbers", true) ? engine.numbers() : "";
             all.add(new Row(Row.WAIT, "", ""));
         } else if (!messages.isEmpty() && messages.get(messages.size() - 1).user) { // вопрос без ответа: остановили или что-то случилось
             Row r = new Row(Row.FOOT, "", "");
@@ -368,7 +381,7 @@ public final class MainActivity extends Activity implements Engine.Watcher, Rows
     /** Модель ответила, ничего не сделав. Об этом говорит само приложение: она может и пообещать, и забыть */
     private boolean idle(Base.Message m) {
         int i = messages.indexOf(m);
-        return agent && i > 0 && messages.get(i - 1).steps.isEmpty();
+        return agent && i > 0 && messages.get(i - 1).steps.stream().allMatch(Base.Step::found);
     }
 
     private Row step(Base.Step s, Base.Message m) {

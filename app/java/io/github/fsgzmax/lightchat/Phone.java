@@ -72,6 +72,7 @@ final class Phone {
             case "open_app": return "Открыть приложение";
             case "write_note": return "Записать заметку";
             case "read_note": return "Прочитать заметку";
+            case Wiki.FIND: return "Поиск в Википедии";
             default: return "Непонятное действие";
         }
     }
@@ -139,6 +140,10 @@ final class Phone {
                 List<String> all = Notes.all(x);
                 return all.isEmpty() ? "Заметок нет" : String.join("\n", all);
             });
+            case Wiki.FIND: {
+                String what = need(a, "query");
+                return new Act(title(name), what, true, false, x -> Wiki.find(x, what));
+            }
             default: throw new Refusal("Инструмента «" + name + "» нет");
         }
     }

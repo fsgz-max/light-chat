@@ -13,6 +13,8 @@ public:
         int   think   = 0;    // сколько размышлять перед ответом, в сотых: 0 - отвечать сразу; уровни создателей модели - 20, 45 и 80, у каждого свой предел
         int   most    = 0;    // самый длинный ответ, слов; 0 - любой
         std::string now;      // не пусто - в разговоре есть инструменты, и перед вопросом модели говорят это: который час
+        bool  quick = false;  // с инструментами: не размышлять, а сразу вызвать tool или отвечать. Без инструментов об этом говорит think = 0
+        std::string tool;     // для quick: имя поиска; пусто - больше не искать, только отвечать
         bool  endless = true; // когда память разговора кончится, забывать его начало; иначе остановиться
         Taste taste;          // как выбирать слова
     };
@@ -57,7 +59,8 @@ private:
     Mark    here() const { return { m.length(), mode, todo, m.conv_state() }; }
     bool    back(const Mark & to);
     std::vector<int32_t> question(const Mark & from, const std::string & text, const Settings & s, bool whole);
-    Result  speak(const Settings & s, const Listener & on, int asked);
+    Result  speak(const Settings & s, const Listener & on, int asked, bool again = false);
+    Kind    decide(const float * l, const std::string & tool, bool again);
     void    forget();           // забыть недописанный вопрос
     int     room(const Settings & s) const; // сколько слов ещё можно прочесть и написать
     void    shorten(int most);

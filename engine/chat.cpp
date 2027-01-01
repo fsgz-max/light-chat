@@ -1,4 +1,5 @@
 #include "chat.h"
+#include <algorithm>
 #include <cstdio>
 #include <random>
 
@@ -271,24 +272,51 @@ Chat::Result Chat::proceed(const Settings & s, const Listener & on) {
         r.end = FULL;
         return r;
     }
-    const Result r = speak(s, on, todo.size());
+    const Result r = speak(s, on, todo.size(), true);
     if (r.end == STOPPED && !r.words) { todo.insert(todo.end(), { Vocab::TEXT, Vocab::END, Vocab::STOP }); } // не начатое сообщение тоже нужно закончить
     return r;
 }
 
-// Прочесть накопленное и говорить, пока модель не закончит. asked - сколько слов из накопленного забыть нельзя
-Chat::Result Chat::speak(const Settings & s, const Listener & on, int asked) {
+// Без размышлений модель с инструментами теряется: рассуждает прямо в ответе и вызывает их невпопад. Поэтому мысль начинаем за неё,
+// а она лишь отвечает, да или нет. Это почти ничего не стоит, и уверена она в этом ответе гораздо больше, чем в первом слове без мысли
+static const char * const SEARCH = "Should I look this up in Wikipedia?", * const ENOUGH = "Do these excerpts answer the question?";
+
+// l - чем модель продолжит мысль. Дописать в todo её ответ и начало сообщения: вызов поиска или текст
+Chat::Kind Chat::decide(const float * l, const std::string & tool, bool again) {
+    std::vector<int32_t> yes, no;
+    v.encode(" Yes", yes);
+    v.encode(" No", no);
+    const bool agree = l[yes[0]] > l[no[0]], look = agree != again;
+    todo.push_back(agree ? yes[0] : no[0]);
+    todo.push_back(Vocab::END);
+    todo.push_back(Vocab::MODEL);
+    if (look) { v.encode(tool, todo); }
+    todo.push_back(look ? Vocab::CALL : Vocab::TEXT);
+    return look ? CALL : ANSWER;
+}
+
+// Прочесть накопленное и говорить, пока модель не закончит. asked - сколько слов из накопленного забыть нельзя; again - поиск уже что-то вернул
+Chat::Result Chat::speak(const Settings & s, const Listener & on, int asked, bool again) {
     Result r;
     r.read = asked;
     const double t0 = now_s();
+    const bool quick = s.quick && !s.now.empty(), choose = quick && !s.tool.empty();
+    const size_t before = todo.size();
+    if (choose) { todo.push_back(Vocab::THINK); v.encode(again ? ENOUGH : SEARCH, todo); } else if (quick) { todo.push_back(Vocab::TEXT); }
+    const size_t mine = todo.size() - before;
     bool go = true;
     const float * l = read(on, go);
-    if (!l) { r.end = STOPPED; return r; } // остановили ещё на чтении: вопрос останется в разговоре без ответа
+    if (!l) { // остановили ещё на чтении: вопрос останется в разговоре без ответа
+        if (todo.size() >= mine) { todo.resize(todo.size() - mine); } else { todo = { Vocab::END, Vocab::MODEL }; }
+        r.end = STOPPED;
+        return r;
+    }
+    Kind kind = ANSWER;
+    if (choose) { kind = decide(l, s.tool, again); l = m.eval(todo.data(), todo.size(), true); todo.clear(); }
     r.first = now_s() - t0;
 
     const double t1 = now_s();
-    Kind kind = ANSWER;
-    bool head = !s.now.empty(); // идёт заголовок сообщения - имя инструмента: оно повторится в самом вызове
+    bool head = !s.now.empty() && !quick; // идёт заголовок сообщения - имя инструмента: оно повторится в самом вызове
     int tired = 0;
     std::string piece;
     std::vector<int32_t> words;
@@ -342,7 +370,7 @@ Chat::Result Chat::speak(const Settings & s, const Listener & on, int asked) {
         else if (r.words + 20 > left)                           { r.end = FULL; } // ещё место для просьбы подвести итог и для конца сообщения
         else if (loop || (tired && kind == THOUGHT && (int) words.size() >= enough)) { r.end = LOOP; }
         else if (s.most && kind == ANSWER && (int) words.size() >= s.most) { r.end = LONG; }
-        if (r.end != DONE) { // обрываем сами: дописываем конец сообщения, чтобы следующий вопрос начался правильно
+        if (r.end != DONE || (quick && id == Vocab::END)) { // обрываем сами: дописываем конец сообщения, чтобы следующий вопрос начался правильно
             todo = { id };
             if (id != Vocab::END) { todo.push_back(Vocab::END); }
             todo.push_back(Vocab::STOP);

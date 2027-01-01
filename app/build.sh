@@ -11,14 +11,15 @@ SDK="${ANDROID_HOME:-/opt/homebrew/share/android-commandlinetools}"; BT="$SDK/bu
 [ -f "$JAR" ] || { echo "Не найден Android SDK 36: укажите ANDROID_HOME"; exit 1; }
 rm -rf "$W/java" "$W/gen" "$W/dex" "$W/res" "$W/lib"; mkdir -p "$W/java" "$W/gen" "$W/dex" "$W/res" "$W/obj" "$W/lib/arm64-v8a" "$ROOT/out"
 
-# движок
+# движок и поиск по Википедии
 pids=()
-for f in forward moe load gpu chat jni; do
-  "$PHONE_CXX" "${PHONE_FLAGS[@]}" -fPIC -fvisibility=hidden -ffunction-sections -c "$ROOT/engine/$f.cpp" -o "$W/obj/$f.o" & pids+=($!)
+rm -f "$W"/obj/*.o
+for f in engine/{forward,moe,load,gpu,chat,jni} wiki/{wiki,zim,page,words,glass,zstd}; do
+  "$PHONE_CXX" "${PHONE_FLAGS[@]}" -I"$ROOT/wiki" -fPIC -fvisibility=hidden -ffunction-sections -c "$ROOT/$f.cpp" -o "$W/obj/${f#*/}.o" & pids+=($!)
 done
 for p in "${pids[@]}"; do wait "$p"; done
 "$PHONE_CXX" -shared -static-libstdc++ -Wl,--gc-sections,--exclude-libs,ALL,-z,max-page-size=16384,-soname,libengine.so -s \
-  "$W"/obj/{forward,moe,load,gpu,chat,jni}.o -ldl -o "$W/lib/arm64-v8a/libengine.so"
+  "$W"/obj/*.o -ldl -lz -o "$W/lib/arm64-v8a/libengine.so"
 
 # экран
 "$BT/aapt2" compile --dir res -o "$W/res/all.zip"

@@ -44,8 +44,8 @@ final class Agent {
 
     // ---- поток движка ----
 
-    /** calls - вызовы инструментов, каждый на своей строке. show узнаёт о каждой перемене */
-    List<Base.Step> act(long question, String calls, Consumer<Base.Step> show) {
+    /** calls - вызовы инструментов, каждый на своей строке; mayAct - модели разрешено просить о действиях, иначе она может только искать. show узнаёт о каждой перемене */
+    List<Base.Step> act(long question, String calls, boolean mayAct, Consumer<Base.Step> show) {
         List<Base.Step> all = new ArrayList<>();
         List<Phone.Act> acts = new ArrayList<>();
         Consumer<Base.Step> note = s -> { base.put(question, s); show.accept(s); };
@@ -59,6 +59,7 @@ final class Agent {
             try {
                 JSONObject j = new JSONObject(call), a = j.optJSONObject("args");
                 s.name = j.getString("name");
+                if (!mayAct && !s.name.equals(Wiki.FIND)) throw new Phone.Refusal("Инструмента «" + s.name + "» нет");
                 s.title = Phone.title(s.name);
                 act = Phone.check(app, s.name, a == null ? new JSONObject() : a);
                 s.title = act.title;

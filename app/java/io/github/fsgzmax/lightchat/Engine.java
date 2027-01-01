@@ -19,7 +19,7 @@ import java.util.List;
 final class Engine {
     interface Watcher { void onEngine(); }
 
-    static final int CLOSED = 0, LOADING = 1, READY = 2, RECALLING = 3, READING = 4, WRITING = 5;
+    static final int CLOSED = 0, LOADING = 1, READY = 2, RECALLING = 3, READING = 4, WRITING = 5, FINDING = 6;
     private static final long KEEP_BYTES = 600L << 20;       // сколько места самое меньшее отводим под сохранённые состояния разговоров
     private static final int WORD_BYTES = 17 << 10;          // столько занимает в памяти и на диске каждое слово разговора, кроме последней тысячи
     private static final long IDLE_MS = 8_000;               // через сколько после сворачивания освобождать память: через 10 с система замораживает приложение вместе с ней
@@ -56,6 +56,7 @@ final class Engine {
     private long inChat = NONE, inLast, inBefore = -1;       // какой разговор модель помнит (0 - новый), до какого сообщения и до какого может отступить
     private boolean dirty;                                   // состояние новее того, что на диске
     private int inThink;                                     // с какой глубиной размышлений начат новый разговор
+    private boolean inWiki;                                  // знает ли модель в этом разговоре о Википедии
     private String inOrders = "", with = "";                 // с какими указаниями; с какими настройками загружена модель
     private static final long NONE = -1;
 
@@ -113,11 +114,11 @@ final class Engine {
     }
 
     /** Вопрос набирают: модель тем временем читает его начало, и после отправки ответ пойдёт почти сразу */
-    void typing(long id, long edited, String text, int think) { // edited - вопрос, который он заменит, или 0
+    void typing(long id, long edited, String text, int think, boolean wiki) { // edited - вопрос, который он заменит, или 0
         if (!prefs.getBoolean("ahead", true)) return;
         synchronized (this) {
             if (busy()) return;
-            typedChat = id; typedOver = edited; typed = text; typedThink = think;
+            typedChat = id; typedOver = edited; typed = text; typedThink = think; typedWiki = wiki;
         }
         work.removeCallbacks(ahead);
         work.postDelayed(ahead, 150);
@@ -125,6 +126,7 @@ final class Engine {
     private long typedChat, typedOver;
     private String typed;
     private int typedThink;
+    private boolean typedWiki;
 
     /** Приложение свернули: если ничего не пишется, вернуть память телефону */
     void rest() {
@@ -140,8 +142,8 @@ final class Engine {
 
     static final int AGENT = -1; // вместо глубины размышлений: разговор, в котором модель действует на телефоне. Сколько думать, она решает сама
 
-    /** Ответить на последнее сообщение разговора */
-    void ask(long id, int think) {
+    /** Ответить на последнее сообщение разговора. wiki - модель может искать в Википедии */
+    void ask(long id, int think, boolean wiki) {
         synchronized (this) {
             if (busy()) return;
             state = handle == 0 ? LOADING : READING;
@@ -155,7 +157,7 @@ final class Engine {
         tell();
         work.removeCallbacks(sleep);
         work.removeCallbacks(ahead);
-        work.post(() -> answer(id, think));
+        work.post(() -> answer(id, think, wiki));
     }
 
     void stop() {
@@ -168,7 +170,7 @@ final class Engine {
     void settle() {
         work.post(() -> {
             if (handle != 0 && !with.equals(needs())) reload();
-            if (inChat == 0 && !inOrders.equals(instructions(prefs))) inChat = NONE;
+            if (inChat == 0 && !inOrders.equals(orders(inThink, inWiki))) inChat = NONE;
         });
     }
 
@@ -222,17 +224,18 @@ final class Engine {
         long id, edited;
         String text;
         int think;
-        synchronized (this) { id = typedChat; edited = typedOver; text = typed; think = typedThink; }
+        boolean wiki;
+        synchronized (this) { id = typedChat; edited = typedOver; text = typed; think = typedThink; wiki = typedWiki; }
         if (busy() || !shown() || handle == 0) return;
         try {
             List<Base.Message> all = id == 0 ? new ArrayList<>() : base.messages(id);
             if (edited != 0) all.removeIf(m -> m.id >= edited);
             if (!all.isEmpty() && all.get(all.size() - 1).user) all.remove(all.size() - 1); // вопрос без ответа при отправке нового исчезнет
             if (edited != 0 && inChat == id && inLast >= edited) keep(); // передумают менять - прежний ответ не придётся перечитывать
-            recall(id, all.isEmpty() ? 0 : all.get(all.size() - 1).id, all, think);
+            recall(id, all.isEmpty() ? 0 : all.get(all.size() - 1).id, all, think, wiki);
             Core.effort(handle, 4, true, 600); // спешить некуда: вопрос ещё не дописан
             tune(Preset.chosen(prefs)); // задача станет ясна, когда вопрос допишут, а на чтение она не влияет
-            if (Core.draft(handle, bytes(text.stripLeading()), Math.max(think, 0), now(think))) work.post(ahead); // понемногу: если нажмут «Отправить», ждать недолго
+            if (Core.draft(handle, bytes(text.stripLeading()), Math.max(think, 0), now(think, wiki))) work.post(ahead); // понемногу: если нажмут «Отправить», ждать недолго
         } catch (Exception e) {
             miss(e);
         }
@@ -340,7 +343,7 @@ final class Engine {
         return v;
     }
 
-    private File file(long id, long last) { return new File(states, id + "-" + last + ".kv"); }
+    private File file(long id, long last, boolean wiki) { return new File(states, id + "-" + last + (wiki ? "w.kv" : ".kv")); }
 
     private File[] files() {
         File[] f = states.listFiles();
@@ -352,7 +355,7 @@ final class Engine {
         if (!dirty || inChat <= 0) return;
         dirty = false;
         for (File f : files()) if (f.getName().startsWith(inChat + "-")) f.delete();
-        Core.save(handle, file(inChat, inLast).getPath());
+        Core.save(handle, file(inChat, inLast, inWiki).getPath());
         trim(files(), Math.max(KEEP_BYTES, 2 * ((100L << 20) + (long) context() * WORD_BYTES))); // хотя бы два самых длинных разговора
     }
 
@@ -371,34 +374,50 @@ final class Engine {
         for (File f : all) if ((bytes -= f.length()) < 0) f.delete();
     }
 
-    /** Указания, с которых начинается каждый разговор */
+    /** Всё, что модель узнаёт в начале разговора: что ей доступно и чего хочет хозяин */
+    private String orders(int think, boolean wiki) {
+        return ((think == AGENT ? Phone.ORDERS + "\n" : "") + (wiki ? Wiki.orders(app) + "\n" : "") + instructions(prefs)).trim();
+    }
+
+    private static String tools(int think, boolean wiki) {
+        String all = think == AGENT ? Phone.TOOLS : "[]";
+        return wiki ? all.substring(0, all.length() - 1) + (think == AGENT ? "," : "") + Wiki.tool() + "]" : all;
+    }
+
+    /** Указания хозяина, с которых начинается каждый разговор */
     static String instructions(SharedPreferences p) {
         return ((p.getBoolean("brief", false) ? "Отвечай кратко: самое важное, в нескольких предложениях.\n" : "") + p.getString("system", "")).trim();
     }
 
     /** Модель должна помнить разговор ровно до сообщения last (0 - пустой разговор) */
-    private void recall(long id, long last, List<Base.Message> old, int think) throws Exception {
-        if (inChat == 0 && last == 0 && inThink == think) inChat = id; // новый разговор, вопрос которого читали при наборе, получил номер
-        if (inChat == id && inLast == last && (id != 0 || inThink == think)) return;
-        if (inChat == id && inBefore == last && Core.undo(handle)) { inLast = last; inBefore = -1; return; }
+    private void recall(long id, long last, List<Base.Message> old, int think, boolean wiki) throws Exception {
+        if (inChat == 0 && last == 0 && inThink == think && inWiki == wiki) inChat = id; // новый разговор, вопрос которого читали при наборе, получил номер
+        boolean same = inChat == id && inWiki == wiki; // о Википедии модель узнаёт в самом начале: если её включили посреди разговора, он читается заново
+        if (same && inLast == last && (id != 0 || inThink == think)) return;
+        if (same && inBefore == last && Core.undo(handle)) { inLast = last; inBefore = -1; return; }
         if (inChat != id) keep();
         inChat = id;
         inLast = last;
         inBefore = -1;
+        inWiki = wiki;
         dirty = false;
-        if (last != 0 && Core.load(handle, file(id, last).getPath())) return;
+        if (last != 0 && Core.load(handle, file(id, last, wiki).getPath())) return;
         inThink = think;
-        inOrders = instructions(prefs);
-        if (think == AGENT) Core.start(handle, bytes((Phone.ORDERS + "\n" + inOrders).trim()), 0, bytes(Phone.TOOLS)); else Core.start(handle, bytes(inOrders), think, null);
+        inOrders = orders(think, wiki);
+        boolean tools = think == AGENT || wiki;
+        Core.start(handle, bytes(inOrders), Math.max(think, 0), tools ? bytes(tools(think, wiki)) : null);
         for (Base.Message m : old) {
             Core.add(handle, m.user, bytes(m.text));
-            for (Base.Step s : m.steps) Core.step(handle, bytes(s.name), bytes(s.args), bytes(s.result));
+            if (tools) for (Base.Step s : m.steps) Core.step(handle, bytes(s.name), bytes(s.args), bytes(s.result));
         }
     }
 
-    private static byte[] now(int think) { return think == AGENT ? bytes(Phone.now()) : null; }
+    private static byte[] now(int think, boolean wiki) { return think == AGENT || wiki ? bytes(Phone.now()) : null; }
 
-    private void answer(long id, int think) {
+    /** Чем ограничить модель, которая уже искала столько раз: имя поиска - сразу искать или отвечать, пустое - только отвечать, null - пусть решает сама */
+    private static byte[] tool(int think, boolean wiki, int found) { return think == AGENT || !wiki || think > 0 && found < 2 * Wiki.ROUNDS ? null : bytes(think == 0 && found < Wiki.ROUNDS ? Wiki.FIND : ""); }
+
+    private void answer(long id, int think, boolean wiki) {
         Base.Message out;
         synchronized (this) { out = reply; }
         try {
@@ -406,9 +425,9 @@ final class Engine {
             List<Base.Message> all = base.messages(id);
             Base.Message question = all.remove(all.size() - 1);
             long last = all.isEmpty() ? 0 : all.get(all.size() - 1).id;
-            boolean known = inChat == id && (inLast == last || inBefore == last) || last == 0 || file(id, last).exists();
+            boolean known = inChat == id && inWiki == wiki && (inLast == last || inBefore == last) || last == 0 || file(id, last, wiki).exists();
             set(known ? READING : RECALLING);
-            recall(id, last, all, think);
+            recall(id, last, all, think, wiki);
 
             StringBuilder text = new StringBuilder(), thought = new StringBuilder();
             long[] saved = { System.currentTimeMillis(), System.currentTimeMillis() }; // когда сохраняли написанное и когда смотрели на нагрев
@@ -418,7 +437,7 @@ final class Engine {
             questions.add(question.text);
             tune(think == AGENT ? Preset.AGENT : Preset.of(prefs, questions));
             StringBuilder calls = new StringBuilder();
-            if (think == AGENT) base.forgetSteps(question.id);
+            base.forgetSteps(question.id);
             Core.Sink sink = (kind, b) -> {
                 String s = new String(b, StandardCharsets.UTF_8);
                 boolean first = kind != Core.PROGRESS && out.words == 0;
@@ -430,7 +449,7 @@ final class Engine {
                         if (paused != 0) began += System.currentTimeMillis() - paused; // пока хозяин думал, модель не писала
                         paused = 0;
                         reply.words++;
-                        state = WRITING;
+                        state = kind == Core.CALL && think != AGENT ? FINDING : WRITING;
                         if (kind == Core.THOUGHT) reply.thought = thought.append(s).toString(); else if (kind == Core.CALL) calls.append(s); else reply.text = text.append(s).toString();
                     }
                 }
@@ -446,16 +465,16 @@ final class Engine {
                     base.put(id, out);
                 }
             };
-            int[] r = stopped ? new int[] { Core.STOPPED, 0, 0, 0, 0 } : Core.ask(handle, bytes(question.text), Math.max(think, 0), now(think), sink);
+            int[] r = stopped ? new int[] { Core.STOPPED, 0, 0, 0, 0 } : Core.ask(handle, bytes(question.text), Math.max(think, 0), now(think, wiki), tool(think, wiki, 0), sink);
             for (int n = 0; calls.length() > 0 && r[0] == Core.DONE; n++) {
                 String now = calls.toString();
                 paused = System.currentTimeMillis();
                 calls.setLength(0);
-                for (Base.Step s : agent.act(question.id, now, x -> { synchronized (this) { if (!out.steps.contains(x)) out.steps.add(x); } tell(); }))
+                for (Base.Step s : agent.act(question.id, now, think == AGENT, x -> { synchronized (this) { if (!out.steps.contains(x)) out.steps.add(x); } tell(); }))
                     Core.result(handle, bytes(s.name), bytes(s.result));
                 if (stopped || n == Agent.ROUNDS) { r[0] = stopped ? Core.STOPPED : Core.LOOP; break; }
                 synchronized (this) { state = READING; percent = 0; for (StringBuilder b : List.of(thought, text)) if (b.length() > 0) b.append("\n\n"); }
-                int[] next = Core.ask(handle, null, 0, now(think), sink);
+                int[] next = Core.ask(handle, null, Math.max(think, 0), now(think, wiki), tool(think, wiki, n + 1), sink);
                 r[0] = next[0]; r[2] += next[2]; r[4] += next[4];
             }
             out.end = r[0]; out.words = r[2]; out.first = r[3]; out.millis = r[4];

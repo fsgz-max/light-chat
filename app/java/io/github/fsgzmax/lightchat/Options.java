@@ -2,8 +2,10 @@ package io.github.fsgzmax.lightchat;
 
 import android.app.AlertDialog;
 import android.app.UiModeManager;
+import android.content.ClipData;
 import android.content.Intent;
 import android.net.Uri;
+import android.provider.DocumentsContract;
 import android.widget.Toast;
 import java.io.File;
 import java.io.IOException;
@@ -11,11 +13,13 @@ import java.io.OutputStreamWriter;
 import java.io.Writer;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 
 /** Экран настроек: нагрев, ответы, вид, разговоры */
 public final class Options extends Page {
-    private static final int SAVE = 1;
+    private static final int SAVE = 1, WIKI = 2;
     static final String SITE = "https://github.com/fsgz-max/light-chat";
 
     @Override void fill() {
@@ -50,6 +54,11 @@ public final class Options extends Page {
         text("Указания модели", "system", "Например: называй меня по имени и отвечай простыми словами", "Модель помнит их в каждом новом разговоре");
         action("Настройки модели", "Температура, top-p, min-p, штрафы за повторы, контекст, длина ответа", () -> startActivity(new Intent(this, Tuning.class)));
 
+        card("Википедия");
+        List<Wiki> wikis = Wiki.all(this);
+        for (Wiki w : wikis) action(w.name(), w.about(), () -> forget(w));
+        action(wikis.isEmpty() ? "Подключить файл" : "Подключить ещё файл", "Модель будет искать в нём то, чего не знает, — без интернета. Подойдут файлы .zim с Википедией, например из приложения Kiwix", this::pick);
+
         card("Действия на телефоне");
         action("Журнал действий", "Что модель делала и что вы не разрешили", () -> startActivity(new Intent(this, Journal.class)));
         action("Заметки", "Обычные текстовые файлы в папке «Документы/Лёгкий чат»", null);
@@ -74,6 +83,37 @@ public final class Options extends Page {
                 + ", сохранённые разговоры " + (engine.saved() >> 20) + "\u00a0МБ", null);
     }
 
+    // ---- Википедия ----
+
+    private void pick() {
+        Uri kiwix = DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", "primary:Android/media/org.kiwix.kiwixmobile"); // если такой папки нет, откроется обычная
+        startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*").putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                .putExtra(DocumentsContract.EXTRA_INITIAL_URI, kiwix), WIKI);
+    }
+
+    private void forget(Wiki w) {
+        new AlertDialog.Builder(this).setTitle("Не искать в этом файле?").setMessage("Сам файл останется на телефоне.").setNegativeButton("Отмена", null)
+                .setPositiveButton("Убрать", (d, i) -> { Wiki.remove(this, w); again(); }).show();
+    }
+
+    private void connect(Intent data) {
+        List<Uri> all = new ArrayList<>();
+        ClipData many = data.getClipData();
+        if (many != null) for (int i = 0; i < many.getItemCount(); i++) all.add(many.getItemAt(i).getUri()); else if (data.getData() != null) all.add(data.getData());
+        new Thread(() -> {
+            StringBuilder said = new StringBuilder();
+            for (Uri u : all) {
+                try {
+                    Wiki.add(this, u);
+                    prefs.edit().putBoolean("wiki", true).apply();
+                } catch (IOException | RuntimeException e) {
+                    said.append(said.length() > 0 ? "\n" : "").append(e.getMessage());
+                }
+            }
+            runOnUiThread(() -> { say(said.length() > 0 ? said.toString() : "Готово: модель будет искать в Википедии в новых разговорах"); again(); });
+        }).start();
+    }
+
     // ---- действия ----
 
     private void clear() {
@@ -83,6 +123,7 @@ public final class Options extends Page {
     }
 
     @Override protected void onActivityResult(int code, int result, Intent data) {
+        if (code == WIKI && result == RESULT_OK && data != null) { connect(data); return; }
         if (code != SAVE || result != RESULT_OK || data == null || data.getData() == null) return;
         Uri to = data.getData();
         new Thread(() -> {

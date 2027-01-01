@@ -24,6 +24,7 @@ final class Ask extends LinearLayout {
         void send();
         void typed();      // изменился вопрос или то, как на него отвечать
         void agent();      // выбрали другой режим: чат или агент
+        void wiki();       // включили или выключили Википедию
     }
 
     private static final int WRAP = ViewGroup.LayoutParams.WRAP_CONTENT, FILL = ViewGroup.LayoutParams.MATCH_PARENT;
@@ -31,7 +32,7 @@ final class Ask extends LinearLayout {
     final EditText input;
     private final Look look;
     private final SharedPreferences prefs;
-    private final TextView plain, acts, think, task;
+    private final TextView plain, acts, think, wiki, task;
     private final HorizontalScrollView more;
     private final ImageView send;
     private boolean agent;
@@ -74,6 +75,9 @@ final class Ask extends LinearLayout {
         think = chip(chips);
         think.setText("Думать");
         think.setOnClickListener(v -> { prefs.edit().putBoolean("think", !thinks()).apply(); actions.typed(); });
+        wiki = chip(chips);
+        wiki.setText("Вики");
+        wiki.setOnClickListener(v -> actions.wiki());
         task = chip(chips);
         task.setOnClickListener(v -> Preset.choose(a, look, actions::typed));
         more = new HorizontalScrollView(a); // крупный текст или длинное название: лишнее уезжает вбок, а не пропадает
@@ -104,7 +108,7 @@ final class Ask extends LinearLayout {
         t.setGravity(Gravity.CENTER);
         t.setSingleLine();
         t.setMinHeight(look.dp(40)); // после «одной строки»: она отменяет прежнюю высоту
-        t.setPadding(look.dp(12), 0, look.dp(12), 0);
+        t.setPadding(look.dp(11), 0, look.dp(11), 0);
         LayoutParams p = new LayoutParams(WRAP, WRAP);
         p.setMarginStart(look.dp(6));
         row.addView(t, p);
@@ -143,15 +147,19 @@ final class Ask extends LinearLayout {
         send.setBackground(look.press(look.round(can ? look.gold : look.line, 21), 21));
     }
 
-    /** Что будет с этим вопросом: действия на телефоне или обычный ответ, и под какую задачу настроена модель. questions - вопросы разговора вместе с набранным */
-    void mode(boolean agent, List<String> questions) {
+    /** Что будет с этим вопросом: действия на телефоне или обычный ответ, ищет ли модель в Википедии (null - файлов нет) и под какую задачу она настроена.
+     * questions - вопросы разговора вместе с набранным */
+    void mode(boolean agent, Boolean finds, List<String> questions) {
         this.agent = agent;
         input.setHint(agent ? "Что сделать на телефоне?" : "Спросите что-нибудь");
         light(plain, !agent, 0, 17);
         light(acts, agent, 0, 17);
         plain.setContentDescription("Чат: модель только отвечает");
         acts.setContentDescription("Агент: модель может действовать на телефоне");
-        more.setVisibility(agent ? INVISIBLE : VISIBLE); // действиям настройки ответа не нужны
+        for (View v : new View[] { think, task }) v.setVisibility(agent ? GONE : VISIBLE); // действиям настройки ответа не нужны
+        wiki.setVisibility(finds == null ? GONE : VISIBLE);
+        light(wiki, finds != null && finds, look.back, 20);
+        wiki.setContentDescription(finds != null && finds ? "Искать в Википедии: включено" : "Искать в Википедии: выключено");
         light(think, thinks(), look.back, 20);
         think.setContentDescription(thinks() ? "Думать перед ответом: включено" : "Думать перед ответом: выключено");
         Preset set = Preset.chosen(prefs), now = Preset.of(prefs, questions);

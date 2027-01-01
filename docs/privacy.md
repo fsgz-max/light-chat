@@ -32,6 +32,10 @@ permalink: /privacy
 - Время и подпись будильника получает ваше приложение «Часы», название и время события — ваш календарь. Дальше за них отвечают эти программы.
 - Чтобы открыть приложение по названию, «Лёгкий чат» смотрит, какие приложения установлены. Этот список он не хранит и никуда не передаёт.
 
+## Википедия
+
+Если вы подключили файл Википедии, модель ищет в нём прямо на телефоне: запросы никуда не отправляются. Приложение открывает только те файлы, которые вы выбрали сами, и ничего в них не меняет. Что модель искала и что нашла, хранится вместе с разговором и удаляется вместе с ним.
+
 ## Когда приложение выходит в интернет
 
 **Скачать модель.** Один раз, по вашей кнопке, с сайта Hugging Face. Сайт при этом видит то же, что и при любом скачивании: IP-адрес и технические сведения о запросе. Ни разговоров, ни сведений о вас приложение ему не передаёт. [Политика Hugging Face](https://huggingface.co/privacy).
@@ -108,6 +112,10 @@ In «Агент» (Agent) mode the model can ask to set an alarm or a timer, ope
 
 - Your clock app receives the time and label of an alarm, and your calendar app receives the title and time of an event. Those apps are responsible for them from then on.
 - To open an app by name, Light Chat looks at which apps are installed. It does not store this list or send it anywhere.
+
+## Wikipedia
+
+If you connect a Wikipedia file, the model searches it on the phone itself, and the queries are not sent anywhere. The app opens only the files you picked and never changes them. What the model searched for and what it found is kept with the conversation and deleted together with it.
 
 ## When the app uses the internet
 
