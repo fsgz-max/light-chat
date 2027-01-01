@@ -113,7 +113,7 @@ final class Agent {
                 left = waits.size();
             }
             for (Base.Step s : all) {
-                if (s.state == Base.Step.REFUSED) s.result = Base.Step.NO;
+                if (s.state == Base.Step.REFUSED) s.result = s.found() ? "Поиск остановлен" : Base.Step.NO;
                 note.accept(s);
             }
         }

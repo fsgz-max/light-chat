@@ -42,7 +42,7 @@ final class Base extends SQLiteOpenHelper {
         String end() {
             if (state == WAITS) return "";
             if (state == AGREED) return "Разрешено";
-            if (state == REFUSED) return "Не разрешено";
+            if (state == REFUSED) return found() ? "Остановлено" : "Не разрешено"; // на поиск разрешения не спрашивают, его только останавливают
             if (state == DONE && found()) return Wiki.sources(result);
             return result.length() <= 160 && result.indexOf('\n') < 0 ? result : state == DONE ? "Сделано" : "Не получилось";
         }
