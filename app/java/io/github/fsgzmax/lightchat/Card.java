@@ -23,7 +23,8 @@ final class Card extends LinearLayout {
     private final Runnable warm = this::warm;
     private float part;
 
-    Card(Context c, Look look) {
+    /** size - выбрать контекст */
+    Card(Context c, Look look, Runnable size) {
         super(c);
         this.look = look;
         ActivityManager.MemoryInfo m = new ActivityManager.MemoryInfo();
@@ -39,6 +40,7 @@ final class Card extends LinearLayout {
             if (i > 2) t.setPadding(0, look.dp(8), 0, 0);
             rows[i / 3].addView(t, new LayoutParams(0, WRAP, 1));
         }
+        rows[1].getChildAt(2).setOnClickListener(v -> size.run());
         bar = new View(c) {
             private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
             @Override protected void onDraw(Canvas v) {
@@ -62,12 +64,16 @@ final class Card extends LinearLayout {
     void show(Base.Message m) {
         boolean some = m != null && m.words > 0 && m.millis > 0;
         Base.Counts n = some ? m.counts : null;
+        Brain brain = Brain.chosen(getContext());
+        boolean same = n != null && n.model.equals(brain.name);
+        int most = n == null || same ? brain.context(getContext()) : n.most; // контекст могли поменять уже после ответа
+        part = n == null || most <= 0 ? 0 : Math.min(1, (float) n.context / most);
+        tile(5, (n == null ? "" : Math.round(part * 100) + "% из ") + Brain.brief(most), "Контекст ▾");
         rows[0].setVisibility(some ? VISIBLE : GONE);
         bar.setVisibility(n != null && n.most > 0 ? VISIBLE : GONE);
         warm();
         if (!some) {
             tile(3, null, "");
-            tile(5, null, "");
             note.setText("Остальное появится после первого ответа");
             return;
         }
@@ -75,10 +81,8 @@ final class Card extends LinearLayout {
         tile(1, n == null || n.reading <= 0 ? null : Math.round(n.read * 1000f / n.reading) + "\u00a0ток/с", "Чтение");
         tile(2, Rows.seconds(m.first), "До ответа");
         tile(3, n == null || n.memory <= 0 ? null : String.format(Locale.ROOT, "%.1f", n.memory / 1024f).replace('.', ',') + "\u00a0ГБ", "Память" + (n == null ? "" : ", " + Math.round(n.memory * 100f / (total >> 20)) + "%"));
-        part = n == null || n.most <= 0 ? 0 : Math.min(1, (float) n.context / n.most);
-        tile(5, n == null || n.most <= 0 ? null : Math.round(part * 100) + "%", "Контекст");
         bar.invalidate();
-        note.setText(n == null ? "Ответ из прежней версии: остальное тогда не записывалось" : (n.model.equals(Brain.chosen(getContext()).name) ? "Прочитано " : n.model + ": прочитано ") + n.read + ", написано " + m.words + " · контекст " + n.context + " из " + n.most);
+        note.setText(n == null ? "Ответ из прежней версии: остальное тогда не записывалось" : (same ? "Прочитано " : n.model + ": прочитано ") + n.read + ", написано " + m.words + " · контекст " + n.context + " из " + most);
     }
 
     /** Температура - не об ответе, а на эту минуту: пока сводка на экране, она обновляется сама */

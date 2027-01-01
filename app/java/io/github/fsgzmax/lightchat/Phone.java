@@ -63,6 +63,9 @@ final class Phone {
 
     static String now() { return "Сейчас " + LocalDateTime.now().format(DateTimeFormatter.ofPattern("EEEE, d MMMM yyyy 'года', HH:mm", RU)) + "."; }
 
+    /** Без часов: с этого начинается разговор с Gemma, и каждую минуту перечитывать его незачем */
+    static String day() { return "Сегодня " + LocalDateTime.now().format(DateTimeFormatter.ofPattern("d MMMM yyyy 'года'", RU)) + "."; }
+
     /** Как назвать действие, если до дела не дошло */
     static String title(String name) {
         switch (name) {

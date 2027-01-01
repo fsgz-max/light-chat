@@ -135,7 +135,7 @@ public final class MainActivity extends Activity implements Engine.Watcher, Rows
         for (View v : new View[] { menu, title, chart, fresh }) bar.addView(v, new LinearLayout.LayoutParams(v == title ? 0 : WRAP, WRAP, v == title ? 1 : 0));
         page.addView(bar, new LinearLayout.LayoutParams(FILL, WRAP));
         bar.setMinimumHeight(look.dp(54));
-        card = new Card(this, look);
+        card = new Card(this, look, this::size);
         LinearLayout.LayoutParams under = new LinearLayout.LayoutParams(FILL, WRAP);
         under.setMargins(look.dp(12), look.dp(2), look.dp(12), look.dp(4));
         page.addView(card, under);
@@ -178,6 +178,12 @@ public final class MainActivity extends Activity implements Engine.Watcher, Rows
             engine.arrived();
             openChat(Brain.chosen(this).at(this).canRead() ? chat : 0); // без файла модели продолжать нечем: на пустом экране есть кнопка, которая его скачает
         });
+    }
+
+    /** Сколько разговора помнить. Модель загрузится заново, разговор останется */
+    private void size() {
+        if (engine.busy()) { say("Сначала дождитесь ответа"); return; }
+        Brain.chosen(this).chooseContext(this, look, () -> { engine.arrived(); card(); });
     }
 
     /** Сводка о последнем ответе разговора */
@@ -229,11 +235,11 @@ public final class MainActivity extends Activity implements Engine.Watcher, Rows
         List<String> all = new ArrayList<>();
         for (Base.Message m : messages) if (m.user) all.add(m.text);
         if (!ask.text().isEmpty()) all.add(ask.text());
-        ask.mode(agent, Wiki.all(this).isEmpty() || Brain.chosen(this).gemma() ? null : wiki, all);
+        ask.mode(agent, Wiki.all(this).isEmpty() ? null : wiki, all);
     }
 
     /** Ищет ли модель в Википедии в этом разговоре */
-    private boolean finds() { return !Brain.chosen(this).gemma() && !Wiki.all(this).isEmpty() && (chat == 0 ? Engine.prefs(this).getBoolean("wiki", true) : base.wiki(chat)); }
+    private boolean finds() { return !Wiki.all(this).isEmpty() && (chat == 0 ? Engine.prefs(this).getBoolean("wiki", true) : base.wiki(chat)); }
 
     @Override public void wiki() {
         wiki = !wiki;

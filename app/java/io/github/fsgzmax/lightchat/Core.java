@@ -2,6 +2,7 @@ package io.github.fsgzmax.lightchat;
 
 import android.app.ActivityManager;
 import android.content.Context;
+import android.os.Debug;
 import java.io.IOException;
 
 /** Движок на C++ (engine/jni.cpp). Всё, кроме stop и effort, вызывается из потока {@link Engine} */
@@ -60,6 +61,13 @@ final class Core {
         long rest = set == MOST ? Math.max(768, (m.threshold >> 20) + 512) : 2048; // ниже порога threshold система начинает закрывать всё подряд
         long free = (m.availMem >> 20) - rest - 520 - ((long) context * WORD_BYTES >> 20); // 520 МБ - остальные матрицы, а дальше память разговора
         return (int) Math.max(1024, Math.min(set == MOST ? 4096 : 3072, free / 256 * 256)); // в 4 ГБ помещаются все эксперты, больше незачем
+    }
+
+    /** Сколько памяти занимает приложение вместе с моделью, МБ. shared - память с видеоядром общая, как у Neutrino-2: Android считает её дважды */
+    static int used(boolean shared) {
+        Debug.MemoryInfo m = new Debug.MemoryInfo();
+        Debug.getMemoryInfo(m);
+        return m.getTotalPss() - (shared ? Integer.parseInt(m.getMemoryStat("summary.graphics")) : 0) >> 10;
     }
 
     private Core() {}

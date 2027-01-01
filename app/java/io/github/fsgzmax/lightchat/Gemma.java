@@ -14,19 +14,27 @@ import com.google.ai.edge.litertlm.ExperimentalFlags;
 import com.google.ai.edge.litertlm.LogSeverity;
 import com.google.ai.edge.litertlm.Message;
 import com.google.ai.edge.litertlm.MessageCallback;
+import com.google.ai.edge.litertlm.OpenApiTool;
 import com.google.ai.edge.litertlm.RepetitionPenaltyConfig;
 import com.google.ai.edge.litertlm.SamplerConfig;
 import com.google.ai.edge.litertlm.SpeculativeDecodingConfig;
 import com.google.ai.edge.litertlm.SpeculativeDecodingMode;
 import com.google.ai.edge.litertlm.ThinkingConfig;
+import com.google.ai.edge.litertlm.ToolCall;
+import com.google.ai.edge.litertlm.ToolChoice;
+import com.google.ai.edge.litertlm.ToolKt;
 import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.function.BooleanSupplier;
+import org.json.JSONException;
+import org.json.JSONObject;
 
 /**
  * Gemma 4: её считает LiteRT-LM, движок Google. Всё, кроме stop, вызывается из потока {@link Engine}.
@@ -35,6 +43,8 @@ import java.util.function.BooleanSupplier;
 final class Gemma {
     static final int CONTEXT = 4096;         // обычный контекст: каждые следующие 4096 токенов занимают ещё сотни мегабайт
     private static final int PHOTO = 290, SOUND = 800, LETTERS = 3; // токенов на фото и на полминуты звука; букв на токен, с запасом
+    private static final int FOUND = 1000;  // сколько токенов оставить под найденное в Википедии
+    private static final String SILENT = "Модель ничего не ответила. Спросите ещё раз другими словами";
 
     /** Как выбирать слова: то же, что у {@link Core#tune}, кроме того, чего этот движок не умеет */
     static final class Taste {
@@ -98,23 +108,23 @@ final class Gemma {
     int length() { return held; }
 
     /** { чем кончилось, прочитано токенов, написано токенов, мс до первого слова, мс на ответ, мс на чтение }, как у {@link Core#ask} */
-    int[] ask(long chat, List<Base.Message> old, Base.Message question, String orders, int think, Taste taste, Core.Sink sink, BooleanSupplier stopped) throws IOException {
+    int[] ask(long chat, List<Base.Message> old, Base.Message question, String orders, String tool, int think, Taste taste, Core.Sink sink, BooleanSupplier stopped) throws IOException {
         boolean[] wrote = { false, false }; // ответ, размышления
         Core.Sink ear = (kind, b) -> {
             if (kind == Core.THOUGHT) wrote[1] = true; else if (!new String(b, StandardCharsets.UTF_8).isBlank()) wrote[0] = true;
             sink.put(kind, b);
         };
         for (int n = 0; ; n++) {
-            int[] r = ask(chat, old, question, orders, think, taste, n, ear, stopped);
+            int[] r = ask(chat, old, question, orders, tool, think, taste, n, ear, stopped);
             if (r[0] != Core.DONE || wrote[0]) return r;
             forget(); // изредка модель сразу ставит конец ответа, не написав ни слова. Со второго раза обычно отвечает
-            if (n > 0) throw new IOException("Модель ничего не ответила. Спросите ещё раз другими словами");
+            if (n > 0) throw new IOException(SILENT);
             if (wrote[1]) sink.put(Core.THOUGHT, "\n\n".getBytes(StandardCharsets.UTF_8));
         }
     }
 
-    private int[] ask(long chat, List<Base.Message> old, Base.Message question, String orders, int think, Taste taste, int again, Core.Sink sink, BooleanSupplier stopped) throws IOException {
-        int room = context - Math.min(context / 4, 1024) - orders.length() / LETTERS - size(question); // четверть оставляем ответу
+    private int[] ask(long chat, List<Base.Message> old, Base.Message question, String orders, String tool, int think, Taste taste, int again, Core.Sink sink, BooleanSupplier stopped) throws IOException {
+        int room = context - Math.min(context / 4, 1024) - (tool == null ? 0 : FOUND) - orders.length() / LETTERS - size(question); // четверть оставляем ответу
         long last = old.isEmpty() ? 0 : old.get(old.size() - 1).id;
         String set = taste.key() + " " + (think > 0) + " " + orders;
         boolean same = talk != null && inChat == chat && inLast == last && inSet.equals(set);
@@ -123,11 +133,14 @@ final class Gemma {
             int from = fit(old, room);
             if (from > 0 && !taste.endless) return new int[] { Core.FULL, 0, 0, 0, 0, 0 };
             List<Message> past = new ArrayList<>();
-            for (Base.Message m : old.subList(from, old.size())) past.add(m.user ? Message.Companion.user(contents(m)) : Message.Companion.model(m.text));
+            for (Base.Message m : old.subList(from, old.size())) {
+                past.add(m.user ? Message.Companion.user(contents(m)) : Message.Companion.model(m.text));
+                if (tool != null) for (Base.Step x : m.steps) if (x.found()) { past.add(call(x)); past.add(reply(List.of(x))); }
+            }
             forget();
             boolean start = !past.isEmpty() || !orders.isEmpty(); // есть что прочесть до вопроса; пустое начало движок читать отказывается
             try {
-                talk = engine.createConversation(new ConversationConfig(orders.isEmpty() ? null : Contents.Companion.of(orders), past, List.of(),
+                talk = engine.createConversation(new ConversationConfig(orders.isEmpty() ? null : Contents.Companion.of(orders), past, tool == null ? List.of() : List.of(ToolKt.tool(new Tool(tool))),
                         new SamplerConfig(taste.topK > 0 ? taste.topK : 64, taste.topP, taste.temperature, taste.seed != 0 ? taste.seed + again : (int) System.nanoTime()),
                         false, null, think > 0 ? Map.of("enable_thinking", "true") : Map.of(), null, start));
             } catch (RuntimeException e) {
@@ -136,6 +149,18 @@ final class Gemma {
             inChat = chat;
             inSet = set;
         }
+        return write(Message.Companion.user(contents(question)), null, think, taste, sink, stopped);
+    }
+
+    /** Продолжить ответ: модель просила поискать, вот что нашлось. last - больше не искать, только отвечать */
+    int[] more(List<Base.Step> found, boolean last, int think, Taste taste, Core.Sink sink, BooleanSupplier stopped) throws IOException {
+        boolean[] wrote = { false };
+        int[] r = write(reply(found), last ? ToolChoice.None.INSTANCE : null, think, taste, (kind, b) -> { wrote[0] |= kind != Core.THOUGHT; sink.put(kind, b); }, stopped);
+        if (r[0] == Core.DONE && !wrote[0]) { forget(); throw new IOException(SILENT); }
+        return r;
+    }
+
+    private int[] write(Message what, ToolChoice choice, int think, Taste taste, Core.Sink sink, BooleanSupplier stopped) throws IOException {
         inLast = -1; // пока ответ не записан, продолжать отсюда нельзя
         CountDownLatch end = new CountDownLatch(1);
         long from = SystemClock.elapsedRealtime();
@@ -144,12 +169,13 @@ final class Gemma {
         synchronized (this) { asking = !stopped.getAsBoolean(); }
         if (!asking) { forget(); return new int[] { Core.STOPPED, 0, 0, 0, 0, 0 }; }
         boolean mild = taste.repeat == 1 && taste.frequency == 0 && taste.presence == 0;
-        talk.sendMessageStream(contents(question), new MessageCallback() {
+        talk.sendMessageStream(what, new MessageCallback() {
             @Override public void onMessage(Message m) { // пока мы здесь, движок дальше не пишет: этим пользуются передышки от нагрева
                 try {
                     if (first[0] == 0) first[0] = SystemClock.elapsedRealtime();
                     String t = m.getChannels().get("thought");
                     if (t != null && !t.isEmpty()) sink.put(Core.THOUGHT, t.getBytes(StandardCharsets.UTF_8));
+                    for (ToolCall x : m.getToolCalls()) sink.put(Core.CALL, (new JSONObject(Map.of("name", x.getName(), "args", new JSONObject(x.getArguments()))) + "\n").getBytes(StandardCharsets.UTF_8));
                     for (Content c : m.getContents().getContents())
                         if (c instanceof Content.Text && !((Content.Text) c).getText().isEmpty()) sink.put(Core.ANSWER, ((Content.Text) c).getText().getBytes(StandardCharsets.UTF_8));
                 } catch (RuntimeException e) {
@@ -159,7 +185,7 @@ final class Gemma {
             @Override public void onDone() { end.countDown(); }
             @Override public void onError(Throwable e) { if (!stopped.getAsBoolean()) bad[0] = e; end.countDown(); }
         }, Map.of(), mild ? null : new RepetitionPenaltyConfig(taste.repeat, taste.presence, taste.frequency, taste.window == 0 ? null : taste.window), null, null, taste.most > 0 ? taste.most : null,
-                think > 0 ? new ThinkingConfig(true, budget(think)) : null);
+                think > 0 ? new ThinkingConfig(true, budget(think)) : null, null, choice);
         if (stopped.getAsBoolean()) stop(); // остановили за миг до начала: тогда прерывать было ещё нечего
         boolean waited = false;
         while (!waited) try { end.await(); waited = true; } catch (InterruptedException e) { stop(); }
@@ -194,8 +220,33 @@ final class Gemma {
 
     private static int size(Base.Message m) {
         int n = 12 + m.full(true).length() / LETTERS;
+        for (Base.Step x : m.steps) if (x.found()) n += 20 + (x.args.length() + x.result.length()) / LETTERS;
         for (Attach a : m.files) n += a.kind == Attach.PHOTO ? PHOTO : a.kind == Attach.SOUND ? SOUND : 0;
         return n;
+    }
+
+    /** Прошлый поиск: как его просила модель и что ей ответили */
+    private static Message call(Base.Step x) {
+        Map<String, Object> args = new HashMap<>();
+        try {
+            JSONObject a = new JSONObject(x.args).getJSONObject("args");
+            for (Iterator<String> k = a.keys(); k.hasNext(); ) { String n = k.next(); args.put(n, a.get(n)); }
+        } catch (JSONException e) { /* вызов был записан неверно: о нём скажет ответ */ }
+        return Message.Companion.model(Contents.Companion.of(List.of()), List.of(new ToolCall(x.name, args)), Map.of());
+    }
+
+    private static Message reply(List<Base.Step> found) {
+        List<Content> all = new ArrayList<>();
+        for (Base.Step x : found) all.add(new Content.ToolResponse(x.name, x.result));
+        return Message.Companion.tool(Contents.Companion.of(all));
+    }
+
+    /** Описание инструмента для модели. Вызывает его не библиотека, а мы сами: {@link Agent} */
+    private static final class Tool implements OpenApiTool {
+        private final String about;
+        Tool(String about) { this.about = about; }
+        @Override public String getToolDescriptionJsonString() { return about; }
+        @Override public String execute(String args) { return ""; }
     }
 
     private static Contents contents(Base.Message m) {

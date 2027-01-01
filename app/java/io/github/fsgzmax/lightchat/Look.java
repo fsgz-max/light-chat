@@ -1,6 +1,7 @@
 package io.github.fsgzmax.lightchat;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.Context;
 import android.content.res.ColorStateList;
 import android.content.res.Configuration;
@@ -18,9 +19,11 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsetsController;
+import android.widget.ArrayAdapter;
 import android.widget.ImageView;
 import android.widget.TextView;
 import java.io.IOException;
+import java.util.function.IntConsumer;
 
 /** Цвета, размеры и заготовки частей экрана */
 final class Look {
@@ -60,6 +63,21 @@ final class Look {
         t.setTextColor(color);
         t.setLinkTextColor(link);
         return t;
+    }
+
+    /** Предложить выбор: у каждого варианта название и пояснение. then получает номер, если выбрали другой */
+    void choose(Activity a, String title, CharSequence[] names, int now, IntConsumer then) {
+        new AlertDialog.Builder(a).setTitle(title).setSingleChoiceItems(new ArrayAdapter<CharSequence>(a, android.R.layout.simple_list_item_single_choice, names) {
+            @Override public View getView(int i, View v, ViewGroup parent) {
+                TextView t = (TextView) super.getView(i, v, parent);
+                t.setPadding(dp(24), dp(12), dp(20), dp(12));
+                t.setLineSpacing(dp(2), 1);
+                return t;
+            }
+        }, now, (d, i) -> {
+            d.dismiss();
+            if (i != now) then.accept(i);
+        }).setNegativeButton("Отмена", null).show();
     }
 
     /** Тире не должно оказаться в начале строки */

@@ -20,7 +20,7 @@ import java.util.regex.Pattern;
 final class Wiki {
     static final String FIND = "search_wikipedia"; // так инструмент зовёт модель
     static final int ROUNDS = 2;                   // сколько раз искать ради одного вопроса; если модели велено думать - вдвое больше
-    private static final int MOST = 2000;          // байт в найденном: модель читает его секунд десять
+    private static final int MOST = 2000, MORE = 4000; // байт в найденном. Neutrino-2 читает две тысячи секунд десять, а Gemma вдвое больше - за секунду
     private static final Pattern ARTICLE = Pattern.compile("^Статья «(.+)»$", Pattern.MULTILINE);
 
     final Uri uri;
@@ -122,7 +122,7 @@ final class Wiki {
         Wiki w = all.get(0);
         for (Wiki x : all) if (russian ? x.russian() : x.english()) w = x;
         try (ParcelFileDescriptor f = open(c, w.uri)) {
-            String s = new String(Core.find(f.getFd(), query.getBytes(StandardCharsets.UTF_8), MOST), StandardCharsets.UTF_8).trim();
+            String s = new String(Core.find(f.getFd(), query.getBytes(StandardCharsets.UTF_8), Brain.chosen(c).gemma() ? MORE : MOST), StandardCharsets.UTF_8).trim();
             return s.isEmpty() ? "Ничего не нашлось. Попробуй другие слова" : s;
         } catch (IOException e) {
             throw new Phone.Refusal("Википедия не читается. " + e.getMessage());

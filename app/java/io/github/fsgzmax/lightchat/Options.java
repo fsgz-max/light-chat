@@ -66,7 +66,7 @@ public final class Options extends Page {
         text("Указания модели", "system", "Например: называй меня по имени и отвечай простыми словами", "Модель помнит их в каждом новом разговоре");
         action("Настройки модели", "Температура, top-p, min-p, штрафы за повторы, контекст, длина ответа", () -> startActivity(new Intent(this, Tuning.class)));
 
-        card(gemma ? "Википедия. Ищет только Neutrino-2" : "Википедия");
+        card("Википедия");
         List<Wiki> wikis = Wiki.all(this);
         for (Wiki w : wikis) action(w.name(), w.about(), () -> forget(w));
         action(wikis.isEmpty() ? "Подключить файл" : "Подключить ещё файл", "Модель будет искать в нём то, чего не знает, — без интернета. Подойдут файлы .zim с Википедией, например из приложения Kiwix", this::pick);

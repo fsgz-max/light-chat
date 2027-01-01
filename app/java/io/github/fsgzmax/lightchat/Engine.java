@@ -2,7 +2,6 @@ package io.github.fsgzmax.lightchat;
 
 import android.content.Context;
 import android.content.SharedPreferences;
-import android.os.Debug;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.Looper;
@@ -198,7 +197,7 @@ final class Engine {
     /** Настройки, которые действуют только с загрузки */
     private String needs() { return Brain.chosen(prefs).key + " " + prefs.getInt("memory", 0) + " " + context() + " " + prefs.getBoolean("gpu", true); }
 
-    int context() { return Brain.chosen(prefs).gemma() ? prefs.getInt("gemma_context", Gemma.CONTEXT) : prefs.getInt("context", Tuning.CONTEXT); }
+    int context() { return Brain.chosen(prefs).context(app); }
 
     /** Сколько места занимают сохранённые состояния разговоров */
     long saved() {
@@ -355,9 +354,7 @@ final class Engine {
         n.read = r[1]; n.reading = r.length > 5 ? r[5] : r[3]; // наш движок начинает писать, как только дочитал
         n.context = gemma != null ? gemma.length() : Core.length(handle);
         n.most = context();
-        Debug.MemoryInfo m = new Debug.MemoryInfo();
-        Debug.getMemoryInfo(m);
-        n.memory = m.getTotalPss() - (gemma == null ? Integer.parseInt(m.getMemoryStat("summary.graphics")) : 0) >> 10; // у Neutrino-2 память с видеоядром общая, и Android считает её дважды
+        n.memory = Core.used(gemma == null);
         return n;
     }
 
@@ -434,6 +431,7 @@ final class Engine {
             questions.add(question.text);
             Preset preset = think == AGENT ? Preset.AGENT : Preset.of(prefs, questions);
             if (gemma == null) tune(preset);
+            Gemma.Taste taste = new Gemma.Taste(preset, prefs);
             StringBuilder calls = new StringBuilder();
             base.forgetSteps(question.id);
             Core.Sink sink = (kind, b) -> {
@@ -463,16 +461,16 @@ final class Engine {
                     base.put(id, out);
                 }
             };
-            int[] r = stopped ? new int[] { Core.STOPPED, 0, 0, 0, 0 } : gemma != null ? gemma.ask(id, all, question, orders(0, false), think, new Gemma.Taste(preset, prefs), sink, () -> stopped) : Core.ask(handle, bytes(question.full(false)), Math.max(think, 0), now(think, wiki), tool(think, wiki, 0), sink);
+            int[] r = stopped ? new int[] { Core.STOPPED, 0, 0, 0, 0 } : gemma != null ? gemma.ask(id, all, question, wiki ? Phone.day() + "\n" + orders(0, true) : orders(0, false), wiki ? Wiki.tool() : null, think, taste, sink, () -> stopped) : Core.ask(handle, bytes(question.full(false)), Math.max(think, 0), now(think, wiki), tool(think, wiki, 0), sink);
             for (int n = 0; calls.length() > 0 && r[0] == Core.DONE; n++) {
                 String now = calls.toString();
                 paused = System.currentTimeMillis();
                 calls.setLength(0);
-                for (Base.Step s : agent.act(question.id, now, think == AGENT, x -> { synchronized (this) { if (!out.steps.contains(x)) out.steps.add(x); } tell(); }))
-                    Core.result(handle, bytes(s.name), bytes(s.result));
+                List<Base.Step> did = agent.act(question.id, now, think == AGENT, x -> { synchronized (this) { if (!out.steps.contains(x)) out.steps.add(x); } tell(); });
+                if (gemma == null) for (Base.Step s : did) Core.result(handle, bytes(s.name), bytes(s.result));
                 if (stopped || n == Agent.ROUNDS) { r[0] = stopped ? Core.STOPPED : Core.LOOP; break; }
                 synchronized (this) { state = READING; percent = 0; for (StringBuilder b : List.of(thought, text)) if (b.length() > 0) b.append("\n\n"); }
-                int[] next = Core.ask(handle, null, Math.max(think, 0), now(think, wiki), tool(think, wiki, n + 1), sink);
+                int[] next = gemma != null ? gemma.more(did, n + 1 >= Wiki.ROUNDS, think, taste, sink, () -> stopped) : Core.ask(handle, null, Math.max(think, 0), now(think, wiki), tool(think, wiki, n + 1), sink);
                 r[0] = next[0]; r[2] += next[2]; r[4] += next[4];
             }
             out.end = r[0]; out.words = r[2]; out.first = r[3]; out.millis = r[4];
