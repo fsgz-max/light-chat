@@ -3,6 +3,7 @@ package io.github.fsgzmax.lightchat;
 import android.app.Activity;
 import android.content.SharedPreferences;
 import android.content.res.ColorStateList;
+import android.os.Bundle;
 import android.text.Editable;
 import android.text.InputType;
 import android.text.TextWatcher;
@@ -15,6 +16,8 @@ import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import java.io.File;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
@@ -25,14 +28,23 @@ final class Ask extends LinearLayout {
         void typed();      // изменился вопрос или то, как на него отвечать
         void agent();      // выбрали другой режим: чат или агент
         void wiki();       // включили или выключили Википедию
+        void plus(View at); // приложить что-нибудь к вопросу
+        void dictate();    // начать или закончить диктовку
     }
 
     private static final int WRAP = ViewGroup.LayoutParams.WRAP_CONTENT, FILL = ViewGroup.LayoutParams.MATCH_PARENT;
 
     final EditText input;
+    final List<Attach> files = new ArrayList<>(); // приложено к вопросу, который ещё не отправлен
+    private final LinearLayout held;
+    private final HorizontalScrollView shelf;
+    private final Actions actions;
+    private final boolean hears;                  // телефон умеет распознавать речь сам
+    private boolean listens;
     private final Look look;
     private final SharedPreferences prefs;
     private final TextView plain, acts, think, wiki, task;
+    private final LinearLayout modes;
     private final HorizontalScrollView more;
     private final ImageView send;
     private boolean agent;
@@ -40,10 +52,19 @@ final class Ask extends LinearLayout {
     Ask(Activity a, Look look, Actions actions) {
         super(a);
         this.look = look;
+        this.actions = actions;
+        hears = Voice.hears(a);
         prefs = Engine.prefs(a);
         setOrientation(VERTICAL);
         setBackground(look.round(look.surface, 26));
         setPadding(look.dp(6), look.dp(4), look.dp(6), look.dp(6));
+        held = new LinearLayout(a);
+        held.setPadding(look.dp(8), look.dp(8), look.dp(8), 0);
+        shelf = new HorizontalScrollView(a);
+        shelf.setHorizontalScrollBarEnabled(false);
+        shelf.addView(held);
+        shelf.setVisibility(GONE);
+        addView(shelf, new LayoutParams(FILL, WRAP));
         input = new EditText(a);
         input.setId(R.id.input);
         input.setBackground(null);
@@ -65,7 +86,10 @@ final class Ask extends LinearLayout {
 
         LinearLayout low = new LinearLayout(a);
         low.setGravity(Gravity.CENTER_VERTICAL);
-        LinearLayout modes = new LinearLayout(a);
+        ImageView plus = look.icon(R.drawable.plus, "Приложить к вопросу", look.dim, 42);
+        plus.setOnClickListener(actions::plus);
+        low.addView(plus);
+        modes = new LinearLayout(a);
         modes.setBackground(look.round(look.back, 20));
         modes.setPadding(look.dp(3), look.dp(3), look.dp(3), look.dp(3));
         plain = mode(modes, "Чат", false, actions);
@@ -85,7 +109,7 @@ final class Ask extends LinearLayout {
         more.addView(chips);
         low.addView(more, new LayoutParams(0, WRAP, 1));
         send = look.icon(R.drawable.send, "Отправить", look.onGold, 42);
-        send.setOnClickListener(v -> actions.send());
+        send.setOnClickListener(v -> { if (talks()) actions.dictate(); else actions.send(); });
         LayoutParams p = new LayoutParams(WRAP, WRAP);
         p.setMarginStart(look.dp(4));
         low.addView(send, p);
@@ -123,6 +147,63 @@ final class Ask extends LinearLayout {
 
     String text() { return input.getText().toString(); }
 
+    void put(String s) {
+        input.setText(s);
+        input.setSelection(input.length());
+        input.requestFocus();
+    }
+
+    /** Приложить файл к вопросу. Касание убирает его */
+    void add(Attach a) {
+        files.add(a);
+        LinearLayout box = new LinearLayout(getContext());
+        box.setGravity(Gravity.TOP);
+        box.addView(look.attached(a));
+        ImageView off = look.icon(R.drawable.close, "Убрать: " + a.name, look.dim, 40);
+        off.setOnClickListener(v -> { files.remove(a); held.removeView(box); changed(); });
+        box.addView(off);
+        held.addView(box);
+        changed();
+    }
+
+    void clear() {
+        files.clear();
+        held.removeAllViews();
+        input.setText("");
+        changed();
+    }
+
+    private void changed() {
+        shelf.setVisibility(files.isEmpty() ? GONE : VISIBLE);
+        actions.typed();
+    }
+
+    /** Приложенное переживает смену темы и закрытие приложения системой. Набранный текст система хранит сама */
+    void save(Bundle out) {
+        ArrayList<String> all = new ArrayList<>();
+        for (Attach a : files) all.add(a.kind + "/" + a.file.getName() + "/" + a.name);
+        out.putStringArrayList("files", all);
+    }
+
+    void restore(Bundle in) {
+        List<String> all = in.getStringArrayList("files");
+        if (all != null) for (String s : all) {
+            String[] x = s.split("/", 3);
+            File f = new File(Attach.folder(getContext()), x[1]);
+            if (f.canRead()) add(new Attach(Integer.parseInt(x[0]), x[2], f));
+        }
+    }
+
+    /** Поле пустое: на месте отправки - микрофон */
+    private boolean talks() { return listens || hears && !writes && empty(); }
+
+    private boolean empty() { return text().isBlank() && files.isEmpty(); }
+
+    void listens(boolean on) { listens = on; input.setHint(hint()); buttons(writes); }
+
+    private String hint() { return listens ? "Слушаю…" : agent ? "Что сделать на телефоне?" : "Спросите что-нибудь"; }
+    private boolean writes;
+
     private boolean thinks() { return prefs.getBoolean("think", false); }
 
     /** Сколько размышлять: 0 - отвечать сразу */
@@ -140,10 +221,11 @@ final class Ask extends LinearLayout {
 
     /** writes - в этом разговоре пишется ответ: кнопка отправки его остановит */
     void buttons(boolean writes) {
-        boolean can = writes || !text().trim().isEmpty();
-        send.setImageResource(writes ? R.drawable.stop : R.drawable.send);
-        send.setContentDescription(writes ? "Остановить" : "Отправить");
-        send.setImageTintList(ColorStateList.valueOf(can ? look.onGold : look.dim));
+        this.writes = writes;
+        boolean talk = talks(), can = writes || listens || !empty();
+        send.setImageResource(writes || listens ? R.drawable.stop : talk ? R.drawable.mic : R.drawable.send);
+        send.setContentDescription(writes ? "Остановить" : listens ? "Закончить диктовку" : talk ? "Продиктовать" : "Отправить");
+        send.setImageTintList(ColorStateList.valueOf(can ? look.onGold : talk ? look.text : look.dim));
         send.setBackground(look.press(look.round(can ? look.gold : look.line, 21), 21));
     }
 
@@ -151,7 +233,8 @@ final class Ask extends LinearLayout {
      * questions - вопросы разговора вместе с набранным */
     void mode(boolean agent, Boolean finds, List<String> questions) {
         this.agent = agent;
-        input.setHint(agent ? "Что сделать на телефоне?" : "Спросите что-нибудь");
+        input.setHint(hint());
+        modes.setVisibility(Brain.chosen(prefs).gemma() ? GONE : VISIBLE); // действовать умеет только Neutrino-2
         light(plain, !agent, 0, 17);
         light(acts, agent, 0, 17);
         plain.setContentDescription("Чат: модель только отвечает");

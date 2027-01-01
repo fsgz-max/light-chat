@@ -6,17 +6,17 @@ permalink: /privacy
 
 [English version below](#privacy-policy-for-лёгкий-чат-light-chat)
 
-Действует с 31 декабря 2026 года. Относится к приложению для Android «Лёгкий чат» (`io.github.fsgzmax.lightchat`). Разработчик — fsgz-max.
+Действует с 1 января 2027 года. Относится к приложению для Android «Лёгкий чат» (`io.github.fsgzmax.lightchat`). Разработчик — fsgz-max.
 
-**Коротко.** Нейросеть работает прямо в телефоне. Ваши вопросы и её ответы остаются на нём. Разработчик получает только жалобу на ответ, и только если вы сами её отправили. Рекламы, счётчиков посещений, учётных записей и сторонних библиотек в приложении нет.
+**Коротко.** Нейросеть работает прямо в телефоне. Ваши вопросы и её ответы остаются на нём. Разработчик получает только жалобу на ответ, и только если вы сами её отправили. Рекламы, счётчиков посещений и учётных записей в приложении нет. Сторонние библиотеки в нём только те, что нужны для работы модели Gemma, и в интернет они не выходят.
 
 ## Что остаётся в телефоне
 
-Разговоры, размышления модели, ваши указания ей, журнал её действий и настройки. Они лежат в закрытой папке приложения: другие программы их не видят, и в резервную копию Google они не попадают.
+Разговоры, приложенные к ним фото, записи голоса и файлы, размышления модели, ваши указания ей, журнал её действий и настройки. Они лежат в закрытой папке приложения: другие программы их не видят, и в резервную копию Google они не попадают.
 
 Удалить их можно в любой момент:
 
-- один разговор — подержите его в списке и выберите «Удалить»;
+- один разговор — подержите его в списке и выберите «Удалить»: вместе с ним удалятся и приложенные файлы;
 - все сразу — «Настройки», затем «Удалить все»;
 - журнал действий — откройте его в настройках и очистите: вместе с разговорами он не удаляется;
 - всё, что лежит в закрытой папке, — удалите само приложение.
@@ -32,13 +32,20 @@ permalink: /privacy
 - Время и подпись будильника получает ваше приложение «Часы», название и время события — ваш календарь. Дальше за них отвечают эти программы.
 - Чтобы открыть приложение по названию, «Лёгкий чат» смотрит, какие приложения установлены. Этот список он не хранит и никуда не передаёт.
 
+## Фото, голос и чтение вслух
+
+- **Фото и файлы** приложение получает, только когда вы сами их выбрали или сняли. Оно сохраняет себе копию, а оригинал не трогает. Снимает ваше приложение «Камера».
+- **Микрофон** включается, только когда вы нажали на него или выбрали «Записать голос». Запись остаётся в разговоре, разбирает её модель в телефоне.
+- **Диктовку** распознаёт сам телефон, без интернета. Звук при этом не сохраняется. Если нужного языка нет, телефон может скачать его сам.
+- **Вслух** читает синтезатор речи, установленный в телефоне. Голосами, которым нужен интернет, приложение не пользуется.
+
 ## Википедия
 
 Если вы подключили файл Википедии, модель ищет в нём прямо на телефоне: запросы никуда не отправляются. Приложение открывает только те файлы, которые вы выбрали сами, и ничего в них не меняет. Что модель искала и что нашла, хранится вместе с разговором и удаляется вместе с ним.
 
 ## Когда приложение выходит в интернет
 
-**Скачать модель.** Один раз, по вашей кнопке, с сайта Hugging Face. Сайт при этом видит то же, что и при любом скачивании: IP-адрес и технические сведения о запросе. Ни разговоров, ни сведений о вас приложение ему не передаёт. [Политика Hugging Face](https://huggingface.co/privacy).
+**Скачать модель.** По вашей кнопке, один раз для каждой модели, с сайта Hugging Face. Сайт при этом видит то же, что и при любом скачивании: IP-адрес и технические сведения о запросе. Ни разговоров, ни сведений о вас приложение ему не передаёт. [Политика Hugging Face](https://huggingface.co/privacy).
 
 **Отправить жалобу на ответ.** Только когда вы нажали «Отправить» в окне «Пожаловаться на ответ». Уходит вот что:
 
@@ -68,8 +75,9 @@ permalink: /privacy
 - **Работа в фоне** — чтобы дописать ответ, если вы перешли в другое приложение. Как только ответ готов, она прекращается.
 - **Будильники** — поставить будильник или таймер, который вы разрешили.
 - **Уведомления** — позвать вас, если модель ждёт разрешения, а приложение свёрнуто.
+- **Микрофон** — записать голос или продиктовать вопрос. Телефон спросит вас при первом нажатии; без этого разрешения остальное работает.
 
-К камере, микрофону, контактам, местоположению, содержимому календаря и чужим файлам приложение доступа не просит.
+К камере, контактам, местоположению, содержимому календаря и чужим файлам приложение доступа не просит.
 
 ## Дети
 
@@ -87,17 +95,17 @@ permalink: /privacy
 
 # Privacy Policy for «Лёгкий чат» (Light Chat)
 
-Effective December 31, 2026. This policy covers the Android app «Лёгкий чат» (Light Chat, `io.github.fsgzmax.lightchat`), developed by fsgz-max.
+Effective January 1, 2027. This policy covers the Android app «Лёгкий чат» (Light Chat, `io.github.fsgzmax.lightchat`), developed by fsgz-max.
 
-**In short.** The AI model runs on your phone. Your questions and its answers stay there. The developer receives only a report about an answer, and only if you choose to send one. The app has no ads, no analytics, no accounts and no third-party libraries.
+**In short.** The AI model runs on your phone. Your questions and its answers stay there. The developer receives only a report about an answer, and only if you choose to send one. The app has no ads, no analytics and no accounts. The only third-party libraries in it are those that run the Gemma model, and they do not use the internet.
 
 ## What stays on your phone
 
-Your conversations, the model's reasoning, your instructions to it, the log of its actions and your settings. They are kept in the app's private storage: other apps cannot see them, and they are not included in Google backups.
+Your conversations, the photos, voice recordings and files attached to them, the model's reasoning, your instructions to it, the log of its actions and your settings. They are kept in the app's private storage: other apps cannot see them, and they are not included in Google backups.
 
 You can delete them at any time:
 
-- one conversation: press and hold it in the list and choose «Удалить» (Delete);
+- one conversation: press and hold it in the list and choose «Удалить» (Delete); files attached to it are deleted too;
 - all conversations: «Настройки» (Settings), then «Удалить все» (Delete all);
 - the action log: open it in Settings and clear it; it is not deleted together with conversations;
 - everything in the private storage: uninstall the app.
@@ -113,13 +121,20 @@ In «Агент» (Agent) mode the model can ask to set an alarm or a timer, ope
 - Your clock app receives the time and label of an alarm, and your calendar app receives the title and time of an event. Those apps are responsible for them from then on.
 - To open an app by name, Light Chat looks at which apps are installed. It does not store this list or send it anywhere.
 
+## Photos, voice and reading aloud
+
+- **Photos and files** reach the app only when you pick or take them yourself. It keeps its own copy and does not touch the original. Pictures are taken by your camera app.
+- **The microphone** is used only after you tap it or choose «Записать голос» (Record voice). The recording stays in the conversation and is processed by the model on the phone.
+- **Dictation** is recognised by the phone itself, without the internet, and the sound is not saved. If a language is missing, the phone may download it.
+- **Reading aloud** uses the speech engine installed on your phone. The app does not use voices that need the internet.
+
 ## Wikipedia
 
 If you connect a Wikipedia file, the model searches it on the phone itself, and the queries are not sent anywhere. The app opens only the files you picked and never changes them. What the model searched for and what it found is kept with the conversation and deleted together with it.
 
 ## When the app uses the internet
 
-**To download the model.** Once, when you tap the button, from Hugging Face. The site sees what it sees with any download: your IP address and technical details of the request. The app sends it no conversations and no information about you. [Hugging Face privacy policy](https://huggingface.co/privacy).
+**To download a model.** Once for each model, when you tap the button, from Hugging Face. The site sees what it sees with any download: your IP address and technical details of the request. The app sends it no conversations and no information about you. [Hugging Face privacy policy](https://huggingface.co/privacy).
 
 **To send a report about an answer.** Only when you tap «Отправить» (Send) in the «Пожаловаться на ответ» (Report this answer) window. The report contains:
 
@@ -149,8 +164,9 @@ The legal basis is your consent: a report is sent only when you tap «Отпра
 - **Foreground service**: to finish writing an answer after you switch to another app. It stops as soon as the answer is ready.
 - **Alarms**: to set an alarm or a timer that you allowed.
 - **Notifications**: to call you when the model is waiting for your permission and the app is minimised.
+- **Microphone**: to record your voice or dictate a question. The phone asks you the first time; everything else works without it.
 
-The app does not ask for access to your camera, microphone, contacts, location, calendar contents or other apps' files.
+The app does not ask for access to your camera, contacts, location, calendar contents or other apps' files.
 
 ## Children
 

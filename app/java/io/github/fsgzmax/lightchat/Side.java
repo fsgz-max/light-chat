@@ -1,5 +1,7 @@
 package io.github.fsgzmax.lightchat;
 
+import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.Context;
 import android.text.TextUtils;
 import android.text.format.DateFormat;
@@ -8,12 +10,14 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.BaseAdapter;
+import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.TextView;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Consumer;
 
 /** Боковая панель со списком разговоров */
 final class Side extends FrameLayout {
@@ -100,6 +104,28 @@ final class Side extends FrameLayout {
         by.setPadding(look.dp(24), look.dp(2), look.dp(24), look.dp(14));
         panel.addView(by);
         addView(panel, new LayoutParams(look.dp(316), ViewGroup.LayoutParams.MATCH_PARENT));
+    }
+
+    /** Переименовать или удалить разговор */
+    static void change(Activity a, Look look, Base.Chat h, Consumer<String> rename, Runnable delete) {
+        new AlertDialog.Builder(a).setTitle(h.title).setItems(new String[] { "Переименовать", "Удалить" }, (x, i) -> {
+            if (i == 1) {
+                new AlertDialog.Builder(a).setTitle("Удалить разговор?").setMessage(h.title).setNegativeButton("Отмена", null).setPositiveButton("Удалить", (d, j) -> delete.run()).show();
+                return;
+            }
+            EditText e = new EditText(a);
+            e.setText(h.title);
+            e.setSingleLine();
+            e.setSelectAllOnFocus(true);
+            FrameLayout box = new FrameLayout(a);
+            box.setPadding(look.dp(20), look.dp(8), look.dp(20), 0);
+            box.addView(e);
+            new AlertDialog.Builder(a).setTitle("Название разговора").setView(box).setNegativeButton("Отмена", null).setPositiveButton("Сохранить", (d, j) -> {
+                String s = e.getText().toString().trim();
+                if (!s.isEmpty()) rename.accept(s);
+            }).show();
+            e.requestFocus();
+        }).show();
     }
 
     void insets(int top, int bottom) { panel.setPadding(0, top, 0, bottom); }

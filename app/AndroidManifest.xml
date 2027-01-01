@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Интернет нужен только для того, чтобы один раз скачать модель (Fetch.java). Разговоры не покидают телефон -->
+<!-- Интернет нужен только для того, чтобы один раз скачать модель (Fetch.java). Разговоры, фото и записи голоса не покидают телефон -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="io.github.fsgzmax.lightchat"
-    android:versionCode="6" android:versionName="1.5">
+    android:versionCode="7" android:versionName="1.6">
     <uses-sdk android:minSdkVersion="33" android:targetSdkVersion="36" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
@@ -10,15 +10,20 @@
     <!-- Действия модели: будильник и таймер. Каждое сначала разрешает хозяин (Agent.java) -->
     <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Диктовка вопроса и запись голоса. Распознаёт сам телефон, запись остаётся в приложении -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <queries> <!-- чтобы открыть приложение по названию, нужно видеть, какие есть -->
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
         </intent>
+        <intent><action android:name="android.speech.RecognitionService" /></intent>
+        <intent><action android:name="android.intent.action.TTS_SERVICE" /></intent>
     </queries>
     <application android:label="Лёгкий чат" android:icon="@mipmap/icon" android:theme="@style/App"
         android:allowBackup="false" android:extractNativeLibs="false" android:largeHeap="false" android:enableOnBackInvokedCallback="true">
         <uses-native-library android:name="libOpenCL.so" android:required="false" />
+        <uses-native-library android:name="libvndksupport.so" android:required="false" />
         <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTask" android:windowSoftInputMode="adjustResize|stateHidden"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation">
             <intent-filter>
@@ -32,6 +37,7 @@
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation" />
         <activity android:name=".Journal" android:exported="false" android:label="Журнал действий"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation" />
+        <provider android:name=".Shots" android:authorities="io.github.fsgzmax.lightchat.shots" android:exported="false" android:grantUriPermissions="true" />
         <service android:name=".Keeper" android:exported="false" android:foregroundServiceType="specialUse">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Дописать ответ, если приложение свернули" />
         </service>

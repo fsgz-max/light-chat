@@ -33,6 +33,14 @@ SOFTWARE.
 
 <https://github.com/KhronosGroup/OpenCL-Headers> — заголовки в `engine/opencl/CL`, © The Khronos Group Inc. Лицензия Apache 2.0, полный текст — [engine/opencl/LICENSE](engine/opencl/LICENSE).
 
+## Библиотеки для Gemma
+
+Входят в готовое приложение, в этом репозитории их нет: сборка скачивает их по списку [app/libs.txt](app/libs.txt). Лицензия у всех Apache 2.0, полный текст — [engine/opencl/LICENSE](engine/opencl/LICENSE).
+
+- [LiteRT-LM](https://github.com/google-ai-edge/LiteRT-LM) 0.21.0 и [LiteRT](https://github.com/google-ai-edge/LiteRT) 2.5.0 — © Google. Списки чужого кода, из которого они собраны, лежат внутри приложения: `assets/litertlm-android-notice.txt` и `assets/litert-gpu-notice.txt`.
+- [Gson](https://github.com/google/gson) 2.14.0 — © Google.
+- [Kotlin](https://github.com/JetBrains/kotlin) 2.4.0 и [kotlinx.coroutines](https://github.com/Kotlin/kotlinx.coroutines) 1.11.0 — © JetBrains и авторы Kotlin.
+
 ## Unicode
 
 Таблица видов знаков в `engine/unicode.h` получена из базы данных Unicode 15.0.0. [Условия](https://www.unicode.org/license.txt):
@@ -79,6 +87,8 @@ dealings in these Data Files or Software without prior written
 authorization of the copyright holder.
 ```
 
-## Модель
+## Модели
 
 Neutrino-2 © 2026 Fermion Research, Inc., [Fermion Community License 1.1](https://huggingface.co/paulccg/Neutrino-2-Trellis/blob/main/LICENSE.md). Получена из Inkling-2-Mini от Thinking Machines Lab (Apache 2.0). Файл GGUF подготовил [paulccg](https://huggingface.co/paulccg/Neutrino-2-Trellis). Модель в этот проект не входит и вместе с ним не распространяется.
+
+Gemma 4 E4B и E2B © Google, [Apache 2.0](https://www.apache.org/licenses/LICENSE-2.0). Файлы для LiteRT-LM подготовило [litert-community](https://huggingface.co/litert-community). В проект тоже не входят.

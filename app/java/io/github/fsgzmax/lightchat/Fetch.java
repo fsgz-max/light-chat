@@ -14,7 +14,9 @@ import java.io.IOException;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayDeque;
+import java.util.HashMap;
 import java.util.Locale;
+import java.util.Map;
 
 /**
  * Скачивание модели: единственное, для чего приложению нужен интернет. Качает системный загрузчик. Он кладёт файл прямо в папку приложения,
@@ -22,20 +24,15 @@ import java.util.Locale;
  */
 final class Fetch {
     static final int NONE = 0, LOADING = 1, WAITING = 2, CHECKING = 3; // не качаем; качаем; ждём сеть; проверяем скачанное
-    // Именно та версия файла, с которой проверен движок
-    private static final String FROM = "https://huggingface.co/paulccg/Neutrino-2-Trellis/resolve/1a95f514574a8f35dc73376b117d619317fc1b5a/Neutrino-2-Trellis.gguf";
-    private static final String SUM = "5fcc2171c2c6ac803b92b3c230434cf41f069fe214894e3435fcc9ada38f795f"; // SHA-256
-    static final long SIZE = 5_230_688_960L;
     private static final long SPARE = 200_000_000;     // столько места должно остаться телефону
-    private static final String KEY = "fetch";         // под каким номером нас помнит загрузчик
 
-    private static Fetch one;
+    private static final Map<Brain, Fetch> all = new HashMap<>();
 
-    static synchronized Fetch get(Context c) {
-        if (one == null) one = new Fetch(c.getApplicationContext());
-        return one;
-    }
+    /** Скачивание выбранной модели */
+    static synchronized Fetch get(Context c) { return all.computeIfAbsent(Brain.chosen(c), b -> new Fetch(c.getApplicationContext(), b)); }
 
+    final Brain brain;
+    private final String key;                          // под каким номером нас помнит загрузчик
     private final Context app;
     private final SharedPreferences prefs;
     private final DownloadManager loader;
@@ -47,12 +44,14 @@ final class Fetch {
     private volatile long done;
     private volatile String trouble;
 
-    private Fetch(Context c) {
+    private Fetch(Context c, Brain b) {
         app = c;
+        brain = b;
+        key = b == Brain.NEUTRINO ? "fetch" : "fetch-" + b.key; // первая появилась раньше остальных
         prefs = Engine.prefs(c);
         loader = c.getSystemService(DownloadManager.class);
-        part = new File(c.getExternalFilesDir(null), "model.part");
-        whole = new File(c.getExternalFilesDir(null), "model.gguf");
+        part = new File(c.getExternalFilesDir(null), b == Brain.NEUTRINO ? "model.part" : b.key + ".part");
+        whole = new File(c.getExternalFilesDir(null), b.file);
     }
 
     int state() { return state; }
@@ -84,16 +83,16 @@ final class Fetch {
         }
     }
 
-    boolean fits() { return free() + part.length() > SIZE + SPARE; }
+    boolean fits() { return free() + part.length() > brain.size + SPARE; }
 
     /** any - качать через любую сеть, а не только через Wi-Fi */
     void start(boolean any) {
         cancel();
-        if (!fits()) { trouble = "Не хватает места: модель занимает " + giga(SIZE) + "\u00a0ГБ, а свободно " + giga(free()) + "\u00a0ГБ."; return; }
+        if (!fits()) { trouble = "Не хватает места: модель занимает " + giga(brain.size) + "\u00a0ГБ, а свободно " + giga(free()) + "\u00a0ГБ."; return; }
         try {
-            long id = loader.enqueue(new DownloadManager.Request(Uri.parse(FROM)).setTitle("Модель для «Лёгкого чата»")
+            long id = loader.enqueue(new DownloadManager.Request(Uri.parse(brain.from)).setTitle("Модель " + brain.name + " для «Лёгкого чата»")
                     .setDestinationInExternalFilesDir(app, null, part.getName()).setAllowedOverMetered(any).setAllowedOverRoaming(any));
-            prefs.edit().putLong(KEY, id).apply();
+            prefs.edit().putLong(key, id).apply();
             state = LOADING;
         } catch (RuntimeException e) { // так бывает, если системное приложение «Загрузки» отключено
             trouble = "Не удалось начать скачивание. Проверьте, что в настройках телефона включено приложение «Загрузки».";
@@ -112,15 +111,15 @@ final class Fetch {
 
     /** Забыть о загрузке. Файл, если он ещё лежит под временным именем, загрузчик удалит */
     private void drop() {
-        long id = prefs.getLong(KEY, 0);
+        long id = prefs.getLong(key, 0);
         if (id == 0) return;
         try { loader.remove(id); } catch (RuntimeException ignored) { }
-        prefs.edit().remove(KEY).apply();
+        prefs.edit().remove(key).apply();
     }
 
     /** Узнать у загрузчика, как дела. Вызывается примерно раз в секунду, пока экран на виду */
     void look() {
-        long id = prefs.getLong(KEY, 0);
+        long id = prefs.getLong(key, 0);
         if (id == 0 || state == CHECKING) return;
         if (whole.canRead()) { drop(); return; } // модель уже на месте: приложение закрыли сразу после проверки
         try (Cursor c = loader.query(new DownloadManager.Query().setFilterById(id))) {
@@ -158,7 +157,7 @@ final class Fetch {
                 for (int k; (k = in.read(b)) > 0; done = n += k) sum.update(b, 0, k);
                 StringBuilder s = new StringBuilder();
                 for (byte x : sum.digest()) s.append(String.format("%02x", x));
-                if (!s.toString().equals(SUM)) bad = "Файл скачался с ошибкой. Попробуйте ещё раз.";
+                if (!s.toString().equals(brain.sum)) bad = "Файл скачался с ошибкой. Попробуйте ещё раз.";
                 else if (!part.renameTo(whole)) bad = "Не удалось сохранить файл модели.";
             } catch (IOException | NoSuchAlgorithmException e) {
                 bad = "Не удалось проверить скачанный файл: " + e.getMessage();
@@ -167,7 +166,7 @@ final class Fetch {
             trouble = bad;
             done = 0;
             state = NONE;
-            if (bad == null) Engine.get(app).arrived();
+            if (bad == null && Brain.chosen(app) == brain) Engine.get(app).arrived();
         }, "check").start();
     }
 

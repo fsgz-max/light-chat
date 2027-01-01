@@ -7,7 +7,6 @@ import android.content.Intent;
 import android.net.Uri;
 import android.provider.DocumentsContract;
 import android.widget.Toast;
-import java.io.File;
 import java.io.IOException;
 import java.io.OutputStreamWriter;
 import java.io.Writer;
@@ -23,8 +22,17 @@ public final class Options extends Page {
     static final String SITE = "https://github.com/fsgz-max/light-chat";
 
     @Override void fill() {
+        Brain brain = Brain.chosen(prefs);
+        boolean gemma = brain.gemma();
+        card("Модель");
+        action(brain.name + ", " + brain.maker, "Отвечает сейчас. " + brain.note, () -> Brain.choose(this, look, () -> { engine.arrived(); again(); }));
+        for (Brain b : Brain.ALL) if (b.at(this).canRead()) action("Файл " + b.name, Fetch.giga(b.at(this).length()) + "\u00a0ГБ. Нажмите, чтобы удалить его с телефона", () -> remove(b));
+
         card("Скорость и нагрев");
-        choice("Нагрев", "heat", Heat.FAIR, new int[] { Heat.COOL, Heat.FAIR, Heat.FAST }, new String[] { "Прохладно", "В меру", "Быстро" }, engine.alone() ? new String[] {
+        choice("Нагрев", "heat", Heat.FAIR, new int[] { Heat.COOL, Heat.FAIR, Heat.FAST }, new String[] { "Прохладно", "В меру", "Быстро" }, gemma ? new String[] {
+                "Между словами модель отдыхает: ответы в полтора раза дольше, зато телефон греется меньше",
+                "На полной скорости, пока корпус не подойдёт к пределу температуры",
+                "Почти до самого предела температуры без передышек" } : engine.alone() ? new String[] {
                 "Между словами процессор отдыхает: телефон греется меньше всего, ответы самые долгие",
                 "Работают все нужные ядра, но без дела сразу засыпают",
                 "Ядра не засыпают ни на миг: чуть быстрее, но телефон быстро нагревается" } : new String[] {
@@ -37,29 +45,33 @@ public final class Options extends Page {
                 "Когда корпус прогреется примерно до 42 градусов, модель сбавит темп",
                 "Скорость снизит только сам телефон, когда станет горячим" }, null);
         String size = "Чем больше памяти, тем быстрее ответы и меньше нагрев, но тем чаще телефон закрывает другие приложения";
-        choice("Память под модель", "memory", 0, new int[] { 0, 1024, 1536, 2048, 3072, Engine.MOST }, new String[] { "Авто", "1\u00a0ГБ", "1,5\u00a0ГБ", "2\u00a0ГБ", "3\u00a0ГБ", "Макс." }, new String[] {
+        if (!gemma) choice("Память под модель", "memory", 0, new int[] { 0, 1024, 1536, 2048, 3072, Core.MOST }, new String[] { "Авто", "1\u00a0ГБ", "1,5\u00a0ГБ", "2\u00a0ГБ", "3\u00a0ГБ", "Макс." }, new String[] {
                 "Столько, чтобы другим приложениям осталось не меньше 2 ГБ" + now(0), size, size, size, size,
-                "Сколько телефон сможет отдать, до 4 ГБ: тогда вся модель лежит в памяти. Свёрнутые приложения он будет закрывать чаще" + now(Engine.MOST) }, null);
-        flag("Читать вопрос, пока его набирают", "ahead", true, "Ответ начнётся почти сразу после отправки");
+                "Сколько телефон сможет отдать, до 4 ГБ: тогда вся модель лежит в памяти. Свёрнутые приложения он будет закрывать чаще" + now(Core.MOST) }, null);
+        if (!gemma) flag("Читать вопрос, пока его набирают", "ahead", true, "Ответ начнётся почти сразу после отправки");
         flag("Считать на видеоядре", "gpu", true, engine.alone() && prefs.getBoolean("gpu", true) ? "Видеоядро этого телефона не подходит, поэтому всё считает процессор"
-                : "Без него ответы вдвое медленнее. Выключайте, только если модель не загружается или пишет бессмыслицу");
+                : "Без него ответы намного медленнее. Выключайте, только если модель не загружается или пишет бессмыслицу");
 
         card("Ответы");
         task("");
-        choice("Размышления", "depth", 45, new int[] { 20, 45, 80 }, new String[] { "Короткие", "Обычные", "Долгие" }, new String[] {
+        choice("Размышления", "depth", 45, new int[] { 20, 45, 80 }, new String[] { "Короткие", "Обычные", "Долгие" }, gemma ? new String[] {
+                "С кнопкой «Думать» модель рассуждает до 500 токенов: около полуминуты",
+                "С кнопкой «Думать» модель рассуждает до 1500 токенов: около минуты-двух",
+                "До 4000 токенов, но не больше половины контекста" } : new String[] {
                 "С кнопкой «Думать» модель рассуждает не дольше одной-двух минут. Трудные задачи так решает хуже",
                 "С кнопкой «Думать» модель рассуждает, сколько ей нужно, но не дольше десяти минут",
                 "Для трудных задач: размышления могут занять и двадцать минут" }, null);
         flag("Отвечать короче", "brief", false, "Ответ готов раньше, и телефон греется меньше");
+        flag("Читать ответы вслух", "aloud", false, "Каждый ответ, как только он готов. Читает голос телефона, без интернета");
         text("Указания модели", "system", "Например: называй меня по имени и отвечай простыми словами", "Модель помнит их в каждом новом разговоре");
         action("Настройки модели", "Температура, top-p, min-p, штрафы за повторы, контекст, длина ответа", () -> startActivity(new Intent(this, Tuning.class)));
 
-        card("Википедия");
+        card(gemma ? "Википедия. Ищет только Neutrino-2" : "Википедия");
         List<Wiki> wikis = Wiki.all(this);
         for (Wiki w : wikis) action(w.name(), w.about(), () -> forget(w));
         action(wikis.isEmpty() ? "Подключить файл" : "Подключить ещё файл", "Модель будет искать в нём то, чего не знает, — без интернета. Подойдут файлы .zim с Википедией, например из приложения Kiwix", this::pick);
 
-        card("Действия на телефоне");
+        card(gemma ? "Действия на телефоне. Умеет только Neutrino-2" : "Действия на телефоне");
         action("Журнал действий", "Что модель делала и что вы не разрешили", () -> startActivity(new Intent(this, Journal.class)));
         action("Заметки", "Обычные текстовые файлы в папке «Документы/Лёгкий чат»", null);
 
@@ -78,9 +90,18 @@ public final class Options extends Page {
 
         card("О приложении");
         action("Лёгкий чат " + version(), "Исходный код и описание на GitHub", () -> startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(SITE))));
-        File model = Engine.model(this);
-        action("Модель Neutrino-2, Fermion Research", "26,4 млрд параметров. " + (model.canRead() ? "Файл модели занимает " + Fetch.giga(model.length()) + "\u00a0ГБ" : "Файл модели ещё не скачан")
-                + ", сохранённые разговоры " + (engine.saved() >> 20) + "\u00a0МБ", null);
+        action("Сохранённые разговоры", "Занимают " + (engine.saved() >> 20) + "\u00a0МБ", null);
+        action("Чужая работа", "Gemma считает LiteRT-LM, движок Google, лицензия Apache 2.0. Остальное перечислено на GitHub", () -> startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(SITE + "/blob/main/THIRD-PARTY.md"))));
+    }
+
+    private void remove(Brain b) {
+        if (engine.busy()) { say("Сначала дождитесь ответа"); return; }
+        new AlertDialog.Builder(this).setTitle("Удалить файл " + b.name + "?").setMessage("Освободится " + Fetch.giga(b.at(this).length()) + "\u00a0ГБ. Чтобы снова пользоваться этой моделью, её придётся скачать заново. Разговоры останутся.")
+                .setNegativeButton("Отмена", null).setPositiveButton("Удалить", (d, i) -> {
+                    if (!b.at(this).delete()) say("Не получилось удалить файл");
+                    if (b == Brain.chosen(prefs)) engine.arrived();
+                    again();
+                }).show();
     }
 
     // ---- Википедия ----
@@ -119,7 +140,7 @@ public final class Options extends Page {
     private void clear() {
         if (engine.busy()) { say("Сначала дождитесь ответа"); return; }
         new AlertDialog.Builder(this).setTitle("Удалить все разговоры?").setMessage("Вернуть их будет нельзя. Журнал действий останется.").setNegativeButton("Отмена", null)
-                .setPositiveButton("Удалить", (d, i) -> { engine.clear(); say("Разговоры удалены"); }).show();
+                .setPositiveButton("Удалить", (d, i) -> { engine.clear(); Attach.sweep(this, Base.get(this), List.of()); say("Разговоры удалены"); }).show();
     }
 
     @Override protected void onActivityResult(int code, int result, Intent data) {

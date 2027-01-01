@@ -1,10 +1,14 @@
 package io.github.fsgzmax.lightchat;
 
+import android.app.ActivityManager;
+import android.content.Context;
 import java.io.IOException;
 
 /** Движок на C++ (engine/jni.cpp). Всё, кроме stop и effort, вызывается из потока {@link Engine} */
 final class Core {
     static { System.loadLibrary("engine"); }
+
+    static final int WORD_BYTES = 17 << 10;          // столько занимает в памяти и на диске каждое слово разговора, кроме последней тысячи
 
     /** Куда движок отдаёт куски текста. Вызывается из потока движка */
     interface Sink { void put(int kind, byte[] text); }
@@ -45,6 +49,18 @@ final class Core {
     static native byte[] find(int fd, byte[] query, int most) throws IOException;
     /** Что это за файл: язык, дата, число статей и название, каждое на своей строке */
     static native byte[] about(int fd) throws IOException;
+
+    static final int MOST = -1; // вместо мегабайт: сколько телефон сможет отдать
+
+    /** Сколько памяти дать экспертам. Автоматически - чтобы другим приложениям осталось не меньше двух гигабайт */
+    static int megabytes(Context app, int set, int context) {
+        if (set > 0) return set;
+        ActivityManager.MemoryInfo m = new ActivityManager.MemoryInfo();
+        app.getSystemService(ActivityManager.class).getMemoryInfo(m);
+        long rest = set == MOST ? Math.max(768, (m.threshold >> 20) + 512) : 2048; // ниже порога threshold система начинает закрывать всё подряд
+        long free = (m.availMem >> 20) - rest - 520 - ((long) context * WORD_BYTES >> 20); // 520 МБ - остальные матрицы, а дальше память разговора
+        return (int) Math.max(1024, Math.min(set == MOST ? 4096 : 3072, free / 256 * 256)); // в 4 ГБ помещаются все эксперты, больше незачем
+    }
 
     private Core() {}
 }

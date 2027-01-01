@@ -42,6 +42,10 @@ final class Preset {
 
     /** Сколько выставлено у этой настройки */
     int value(Knob k, SharedPreferences p) {
+        if ((this == AUTO || this == USUAL) && Brain.chosen(p).gemma()) { // так советует Google
+            if (k == Knob.TEMPERATURE) return 100;
+            if (k == Knob.TOP_K) return 64;
+        }
         for (int i = 0; i < values.length; i++) if (Knob.ALL[i] == k) return values[i];
         return k.stored(p);
     }
@@ -57,7 +61,9 @@ final class Preset {
     /** С какими настройками отвечать на последний из вопросов разговора */
     static Preset of(SharedPreferences p, List<String> questions) {
         Preset s = chosen(p);
-        return s == AUTO ? find(Guess.task(questions)) : s;
+        if (s != AUTO) return s;
+        // Gemma узнаёт, как выбирать слова, один раз в начале разговора, поэтому для неё задачу задаёт первый вопрос
+        return find(Guess.task(Brain.chosen(p).gemma() && questions.size() > 1 ? questions.subList(0, 1) : questions));
     }
 
     private static Preset find(String key) {

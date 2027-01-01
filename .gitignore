@@ -2,6 +2,8 @@
 /models/
 /signing/
 /build-app/
+# библиотеки, которые скачивает app/build.sh
+/libs/
 /out/
 /tests/out/
 # прежняя сборка на llama.cpp: нужна только для сравнений

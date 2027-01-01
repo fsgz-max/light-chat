@@ -1,5 +1,6 @@
 package io.github.fsgzmax.lightchat;
 
+import android.app.AlertDialog;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
@@ -15,6 +16,7 @@ import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TableLayout;
 import android.widget.TableRow;
 import android.widget.TextView;
@@ -29,6 +31,7 @@ final class Rows extends BaseAdapter {
         void thought(Row r);
         boolean menu(View at, Row r);
         void allow(Row r, boolean yes);
+        void speak(Row r);
     }
 
     private final Context c;
@@ -69,13 +72,19 @@ final class Rows extends BaseAdapter {
         View.OnLongClickListener hold = v -> actions.menu(v, rowOf(v));
         switch (kind) {
             case Row.QUESTION: {
-                FrameLayout box = new FrameLayout(c);
+                LinearLayout box = new LinearLayout(c), files = new LinearLayout(c);
+                box.setOrientation(LinearLayout.VERTICAL);
+                box.setGravity(Gravity.END);
+                HorizontalScrollView shelf = new HorizontalScrollView(c);
+                shelf.setHorizontalScrollBarEnabled(false);
+                shelf.addView(files);
+                box.addView(shelf, new LinearLayout.LayoutParams(WRAP, WRAP));
                 TextView t = look.label(16, look.text);
                 t.setBackground(look.round(look.surface, 20));
                 t.setPadding(look.dp(16), look.dp(10), look.dp(16), look.dp(11));
                 t.setLineSpacing(0, 1.12f);
                 box.setPadding(look.dp(56), look.dp(18), look.dp(14), look.dp(10));
-                box.addView(t, new FrameLayout.LayoutParams(WRAP, WRAP, Gravity.END));
+                box.addView(t, new LinearLayout.LayoutParams(WRAP, WRAP));
                 t.setOnLongClickListener(hold);
                 return box;
             }
@@ -154,10 +163,12 @@ final class Rows extends BaseAdapter {
                 LinearLayout box = new LinearLayout(c);
                 box.setGravity(Gravity.CENTER_VERTICAL);
                 box.setPadding(look.dp(6), 0, side, look.dp(8));
-                ImageView copy = look.icon(R.drawable.copy, "Скопировать ответ", look.dim, 44), again = look.icon(R.drawable.again, "Ответить заново", look.dim, 44);
+                ImageView copy = look.icon(R.drawable.copy, "Скопировать ответ", look.dim, 44), again = look.icon(R.drawable.again, "Ответить заново", look.dim, 44), speak = look.icon(R.drawable.sound, "Прочитать вслух", look.dim, 44);
+                speak.setOnClickListener(v -> actions.speak(rowOf(v)));
                 copy.setOnClickListener(v -> copy(c, rowOf(v).message.text));
                 again.setOnClickListener(v -> actions.again());
                 box.addView(copy);
+                box.addView(speak);
                 box.addView(again);
                 TextView t = look.label(12.5f, look.dim);
                 t.setPadding(look.dp(6), 0, 0, 0);
@@ -212,7 +223,21 @@ final class Rows extends BaseAdapter {
 
     private void fill(View v, Row r) {
         switch (r.kind) {
-            case Row.QUESTION: ((TextView) ((ViewGroup) v).getChildAt(0)).setText(r.text); break;
+            case Row.QUESTION: {
+                View shelf = ((ViewGroup) v).getChildAt(0), text = ((ViewGroup) v).getChildAt(1);
+                LinearLayout files = (LinearLayout) ((ViewGroup) shelf).getChildAt(0);
+                files.removeAllViews();
+                shelf.setVisibility(r.message.files.isEmpty() ? View.GONE : View.VISIBLE);
+                for (Attach a : r.message.files) {
+                    View x = look.attached(a);
+                    LinearLayout.LayoutParams p = x.getLayoutParams() == null ? new LinearLayout.LayoutParams(WRAP, WRAP) : new LinearLayout.LayoutParams(x.getLayoutParams());
+                    p.setMargins(look.dp(6), 0, 0, look.dp(6));
+                    files.addView(x, p);
+                }
+                ((TextView) text).setText(r.text);
+                text.setVisibility(r.text.length() == 0 ? View.GONE : View.VISIBLE);
+                break;
+            }
             case Row.CODE: {
                 ViewGroup box = (ViewGroup) ((ViewGroup) v).getChildAt(0);
                 ((TextView) ((ViewGroup) box.getChildAt(0)).getChildAt(0)).setText(r.raw.isEmpty() ? "код" : r.raw);
@@ -242,9 +267,12 @@ final class Rows extends BaseAdapter {
             }
             case Row.FOOT: {
                 ViewGroup box = (ViewGroup) v;
-                box.getChildAt(1).setVisibility(r.last ? View.VISIBLE : View.GONE);
-                box.getChildAt(0).setVisibility(r.message.text.isEmpty() ? View.GONE : View.VISIBLE);
-                ((TextView) box.getChildAt(2)).setText(join(r.raw, total(r.message)));
+                ImageView speak = (ImageView) box.getChildAt(1);
+                speak.setImageResource(r.open ? R.drawable.stop : R.drawable.sound);
+                speak.setContentDescription(r.open ? "Замолчать" : "Прочитать вслух");
+                for (int i = 0; i < 2; i++) box.getChildAt(i).setVisibility(r.message.text.isEmpty() ? View.GONE : View.VISIBLE);
+                box.getChildAt(2).setVisibility(r.last ? View.VISIBLE : View.GONE);
+                ((TextView) box.getChildAt(3)).setText(join(r.raw, total(r.message)));
                 break;
             }
             case Row.WAIT: {
@@ -269,13 +297,19 @@ final class Rows extends BaseAdapter {
     private String total(Base.Message m) {
         String how = m.end == Core.STOPPED ? "Остановлен" : m.end == Core.FULL ? "Память разговора кончилась" : m.end == Core.LOOP ? "Модель начала повторяться, остановлено" : m.end == Core.LONG ? "Достигнут предел ответа" : "";
         if (m.millis <= 0 || m.words < 5 || !Engine.prefs(c).getBoolean("numbers", true)) return how;
-        String speed = speed(m.words, m.millis);
-        return join(how, speed);
+        String model = m.counts == null || m.counts.model.equals(Brain.chosen(c).name) ? "" : m.counts.model; // отвечала не та модель, что выбрана сейчас
+        return join(join(how, model), join(speed(m.words, m.millis), seconds(m.first + m.millis)));
     }
 
     private static String join(String a, String b) { return a.isEmpty() || b.isEmpty() ? a + b : a + " · " + b; }
 
-    static String speed(int words, long millis) { return String.format(Locale.ROOT, "%.1f", words * 1000f / millis).replace('.', ',') + " ток/с"; }
+    /** Время: короткое - с десятыми долями, долгое - в минутах */
+    static String seconds(long millis) {
+        long s = Math.round(millis / 1000.0);
+        return millis < 9950 ? String.format(Locale.ROOT, "%.1f", millis / 1000f).replace('.', ',') + "\u00a0с" : s < 60 ? s + "\u00a0с" : s / 60 + "\u00a0мин " + s % 60 + "\u00a0с";
+    }
+
+    static String speed(int words, long millis) { return String.format(Locale.ROOT, "%.1f", words * 1000f / millis).replace('.', ',') + "\u00a0ток/с"; }
 
     private void table(TableLayout t, List<CharSequence[]> cells) {
         t.removeAllViews();
@@ -296,6 +330,17 @@ final class Rows extends BaseAdapter {
                 t.addView(line, new TableLayout.LayoutParams(FILL, Math.max(1, look.dp(1))));
             }
         }
+    }
+
+    /** Показать текст так, чтобы из него можно было выделить часть */
+    static void select(Context c, Look look, String s) {
+        TextView t = look.label(16, look.text);
+        t.setText(s);
+        t.setTextIsSelectable(true);
+        t.setPadding(look.dp(24), look.dp(20), look.dp(24), 0);
+        ScrollView scroll = new ScrollView(c);
+        scroll.addView(t);
+        new AlertDialog.Builder(c).setView(scroll).setPositiveButton("Готово", null).show();
     }
 
     static void copy(Context c, CharSequence s) { c.getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("", s)); }

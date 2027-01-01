@@ -1,0 +1,195 @@
+package io.github.fsgzmax.lightchat;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.os.SystemClock;
+import com.google.ai.edge.litertlm.Backend;
+import com.google.ai.edge.litertlm.BenchmarkInfo;
+import com.google.ai.edge.litertlm.Content;
+import com.google.ai.edge.litertlm.Contents;
+import com.google.ai.edge.litertlm.Conversation;
+import com.google.ai.edge.litertlm.ConversationConfig;
+import com.google.ai.edge.litertlm.EngineConfig;
+import com.google.ai.edge.litertlm.ExperimentalFlags;
+import com.google.ai.edge.litertlm.LogSeverity;
+import com.google.ai.edge.litertlm.Message;
+import com.google.ai.edge.litertlm.MessageCallback;
+import com.google.ai.edge.litertlm.RepetitionPenaltyConfig;
+import com.google.ai.edge.litertlm.SamplerConfig;
+import com.google.ai.edge.litertlm.SpeculativeDecodingConfig;
+import com.google.ai.edge.litertlm.SpeculativeDecodingMode;
+import com.google.ai.edge.litertlm.ThinkingConfig;
+import java.io.File;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.function.BooleanSupplier;
+
+/**
+ * Gemma 4: её считает LiteRT-LM, движок Google. Всё, кроме stop, вызывается из потока {@link Engine}.
+ * Читает она сотни токенов в секунду, поэтому состояния разговоров на диске не хранятся: нужный просто перечитывается
+ */
+final class Gemma {
+    static final int CONTEXT = 4096;         // обычный контекст: каждые следующие 4096 токенов занимают ещё сотни мегабайт
+    private static final int PHOTO = 290, SOUND = 800, LETTERS = 3; // токенов на фото и на полминуты звука; букв на токен, с запасом
+
+    /** Как выбирать слова: то же, что у {@link Core#tune}, кроме того, чего этот движок не умеет */
+    static final class Taste {
+        private final float temperature, topP, repeat, frequency, presence;
+        private final int topK, window, seed, most;
+        private final boolean endless;
+
+        Taste(Preset p, SharedPreferences s) {
+            temperature = real(Knob.TEMPERATURE, p, s); topP = real(Knob.TOP_P, p, s); topK = p.value(Knob.TOP_K, s);
+            repeat = real(Knob.REPEAT, p, s); frequency = real(Knob.FREQUENCY, p, s); presence = real(Knob.PRESENCE, p, s);
+            window = s.getInt("window", Tuning.WINDOW); seed = s.getInt("seed", 0); most = s.getInt("most", 0); endless = s.getBoolean("endless", true);
+        }
+
+        private static float real(Knob k, Preset p, SharedPreferences s) { return k.real(p.value(k, s)); }
+        private String key() { return temperature + " " + topP + " " + topK + " " + seed; }
+    }
+
+    final boolean gpu, sees;                 // считает видеоядро; загружена и та часть, которая видит и слышит
+    private final com.google.ai.edge.litertlm.Engine engine;
+    private final int context;
+    private Conversation talk;               // разговор, который модель помнит
+    private long inChat, inLast;
+    private String inSet = "";
+    private int held;
+    private boolean asking;                  // под замком this: пока идёт ответ, его можно прервать
+
+    private Gemma(com.google.ai.edge.litertlm.Engine engine, int context, boolean gpu, boolean sees) { this.engine = engine; this.context = context; this.gpu = gpu; this.sees = sees; }
+
+    static Gemma open(Context c, File model, int context, boolean gpu, boolean see) throws IOException {
+        com.google.ai.edge.litertlm.Engine.Companion.setNativeMinLogSeverity(LogSeverity.ERROR);
+        ExperimentalFlags.INSTANCE.setEnableBenchmark(true); // отсюда скорость для сводки
+        File cache = new File(c.getCacheDir(), "gemma");     // собранные под это видеоядро программы: со второго раза загрузка втрое быстрее
+        cache.mkdirs();
+        RuntimeException why = null;
+        for (boolean g : gpu ? new boolean[] { true, false } : new boolean[] { false }) {
+            com.google.ai.edge.litertlm.Engine e = new com.google.ai.edge.litertlm.Engine(new EngineConfig(model.getPath(), g ? new Backend.GPU() : new Backend.CPU(), see ? g ? new Backend.GPU() : new Backend.CPU() : null,
+                    see ? new Backend.CPU() : null, context, see ? Attach.MOST : null, cache.getPath(), null, new SpeculativeDecodingConfig(g ? SpeculativeDecodingMode.ON : SpeculativeDecodingMode.OFF)));
+            try {
+                e.initialize();
+                return new Gemma(e, context, g, see);
+            } catch (RuntimeException x) { // видеоядро не подошло: остаётся процессор
+                why = x;
+            }
+        }
+        throw new IOException("Модель не загрузилась. Возможно, телефону не хватило памяти: закройте другие приложения или выберите модель поменьше. " + why.getMessage());
+    }
+
+    void close() { forget(); engine.close(); }
+
+    synchronized void stop() { if (asking) talk.cancelProcess(); }
+
+    void forget() {
+        if (talk != null) talk.close();
+        talk = null;
+    }
+
+    /** Ответ записан под этим номером: следующий вопрос продолжит разговор отсюда */
+    void answered(long id) { inLast = id; }
+
+    /** Сколько токенов занимал разговор в конце последнего ответа */
+    int length() { return held; }
+
+    /** { чем кончилось, прочитано токенов, написано токенов, мс до первого слова, мс на ответ, мс на чтение }, как у {@link Core#ask} */
+    int[] ask(long chat, List<Base.Message> old, Base.Message question, String orders, int think, Taste taste, Core.Sink sink, BooleanSupplier stopped) throws IOException {
+        int room = context - Math.min(context / 4, 1024) - orders.length() / LETTERS - size(question); // четверть оставляем ответу
+        long last = old.isEmpty() ? 0 : old.get(old.size() - 1).id;
+        String set = taste.key() + " " + (think > 0) + " " + orders;
+        boolean same = talk != null && inChat == chat && inLast == last && inSet.equals(set);
+        if (room < 0) return new int[] { Core.FULL, 0, 0, 0, 0, 0 };
+        if (!same || talk.getTokenCount() > room) {
+            int from = fit(old, room);
+            if (from > 0 && !taste.endless) return new int[] { Core.FULL, 0, 0, 0, 0, 0 };
+            List<Message> past = new ArrayList<>();
+            for (Base.Message m : old.subList(from, old.size())) past.add(m.user ? Message.Companion.user(contents(m)) : Message.Companion.model(m.text));
+            forget();
+            boolean start = !past.isEmpty() || !orders.isEmpty(); // есть что прочесть до вопроса; пустое начало движок читать отказывается
+            try {
+                talk = engine.createConversation(new ConversationConfig(orders.isEmpty() ? null : Contents.Companion.of(orders), past, List.of(),
+                        new SamplerConfig(taste.topK > 0 ? taste.topK : 64, taste.topP, taste.temperature, taste.seed != 0 ? taste.seed : (int) System.nanoTime()),
+                        false, null, think > 0 ? Map.of("enable_thinking", "true") : Map.of(), null, start));
+            } catch (RuntimeException e) {
+                throw new IOException("Модель не смогла прочесть разговор. Попробуйте ещё раз или начните новый. " + e.getMessage());
+            }
+            inChat = chat;
+            inSet = set;
+        }
+        inLast = -1; // пока ответ не записан, продолжать отсюда нельзя
+        CountDownLatch end = new CountDownLatch(1);
+        long from = SystemClock.elapsedRealtime();
+        long[] first = { 0 };
+        Throwable[] bad = { null };
+        synchronized (this) { asking = !stopped.getAsBoolean(); }
+        if (!asking) { forget(); return new int[] { Core.STOPPED, 0, 0, 0, 0, 0 }; }
+        boolean mild = taste.repeat == 1 && taste.frequency == 0 && taste.presence == 0;
+        talk.sendMessageStream(contents(question), new MessageCallback() {
+            @Override public void onMessage(Message m) { // пока мы здесь, движок дальше не пишет: этим пользуются передышки от нагрева
+                try {
+                    if (first[0] == 0) first[0] = SystemClock.elapsedRealtime();
+                    String t = m.getChannels().get("thought");
+                    if (t != null && !t.isEmpty()) sink.put(Core.THOUGHT, t.getBytes(StandardCharsets.UTF_8));
+                    for (Content c : m.getContents().getContents())
+                        if (c instanceof Content.Text && !((Content.Text) c).getText().isEmpty()) sink.put(Core.ANSWER, ((Content.Text) c).getText().getBytes(StandardCharsets.UTF_8));
+                } catch (RuntimeException e) {
+                    if (bad[0] == null) bad[0] = e;
+                }
+            }
+            @Override public void onDone() { end.countDown(); }
+            @Override public void onError(Throwable e) { if (!stopped.getAsBoolean()) bad[0] = e; end.countDown(); }
+        }, Map.of(), mild ? null : new RepetitionPenaltyConfig(taste.repeat, taste.presence, taste.frequency, taste.window == 0 ? null : taste.window), null, null, taste.most > 0 ? taste.most : null,
+                think > 0 ? new ThinkingConfig(true, budget(think)) : null);
+        if (stopped.getAsBoolean()) stop(); // остановили за миг до начала: тогда прерывать было ещё нечего
+        boolean waited = false;
+        while (!waited) try { end.await(); waited = true; } catch (InterruptedException e) { stop(); }
+        synchronized (this) { asking = false; }
+        long now = SystemClock.elapsedRealtime();
+        boolean cut = stopped.getAsBoolean();
+        held = talk.getTokenCount();
+        BenchmarkInfo b = first[0] == 0 ? null : talk.getBenchmarkInfo();
+        if (cut || bad[0] != null) forget(); // прерванный разговор продолжать нельзя
+        boolean full = held >= context - 16 || bad[0] != null && String.valueOf(bad[0].getMessage()).contains("too long"); // второе - вопрос целиком не влез
+        if (bad[0] != null && !full) throw new IOException("Модель не смогла ответить. Попробуйте ещё раз. " + bad[0].getMessage());
+        if (b == null) return new int[] { cut ? Core.STOPPED : Core.FULL, 0, 0, 0, 0, 0 };
+        int words = b.getLastDecodeTokenCount(), read = b.getLastPrefillTokenCount();
+        int how = cut ? Core.STOPPED : full ? Core.FULL : taste.most > 0 && words >= taste.most ? Core.LONG : Core.DONE;
+        return new int[] { how, read, words, (int) (first[0] - from), (int) Math.max(now - first[0], millis(words, b.getLastDecodeTokensPerSecond())), millis(read, b.getLastPrefillTokensPerSecond()) };
+    }
+
+    private static int millis(int tokens, double speed) { return speed > 0 ? (int) (tokens * 1000 / speed) : 0; }
+
+    /** Сколько токенов отвести размышлениям: ступени те же, что у {@link Core#start} */
+    private int budget(int think) { return Math.min(context / 2, think <= 20 ? 512 : think <= 45 ? 1536 : 4096); }
+
+    /** С какого сообщения разговор помещается. Если не весь, забываем сразу с запасом, чтобы не перечитывать его на каждом вопросе */
+    private static int fit(List<Base.Message> old, int room) {
+        int all = 0, from = old.size();
+        for (Base.Message m : old) all += size(m);
+        int most = all <= room ? room : room / 2;
+        for (int n = 0; from > 0 && (n += size(old.get(from - 1))) <= most; ) from--;
+        while (from > 0 && from < old.size() && !old.get(from).user) from++; // начинаться он должен с вопроса
+        return from;
+    }
+
+    private static int size(Base.Message m) {
+        int n = 12 + m.full(true).length() / LETTERS;
+        for (Attach a : m.files) n += a.kind == Attach.PHOTO ? PHOTO : a.kind == Attach.SOUND ? SOUND : 0;
+        return n;
+    }
+
+    private static Contents contents(Base.Message m) {
+        List<Content> all = new ArrayList<>();
+        for (Attach a : m.files) if (a.file.canRead()) {
+            if (a.kind == Attach.PHOTO) all.add(new Content.ImageFile(a.file.getPath()));
+            if (a.kind == Attach.SOUND) all.add(new Content.AudioFile(a.file.getPath()));
+        }
+        all.add(new Content.Text(m.full(true)));
+        return Contents.Companion.of(all);
+    }
+}

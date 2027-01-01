@@ -4,19 +4,23 @@ import android.app.Activity;
 import android.content.Context;
 import android.content.res.ColorStateList;
 import android.content.res.Configuration;
+import android.graphics.ImageDecoder;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.text.SpannableStringBuilder;
 import android.text.Spanned;
+import android.text.TextUtils;
 import android.text.style.ForegroundColorSpan;
 import android.text.style.RelativeSizeSpan;
 import android.view.Gravity;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.WindowInsetsController;
 import android.widget.ImageView;
 import android.widget.TextView;
+import java.io.IOException;
 
 /** Цвета, размеры и заготовки частей экрана */
 final class Look {
@@ -102,6 +106,41 @@ final class Look {
         v.setMinimumWidth(dp(size));
         v.setMinimumHeight(dp(size));
         return v;
+    }
+
+    /** Приложенный файл: фото - картинкой, остальное - значком и названием */
+    View attached(Attach a) {
+        if (a.kind == Attach.PHOTO) {
+            ImageView v = new ImageView(c);
+            int side = dp(84);
+            v.setLayoutParams(new ViewGroup.LayoutParams(side, side));
+            v.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            v.setBackground(round(line, 14));
+            v.setClipToOutline(true);
+            v.setContentDescription(a.name);
+            try {
+                v.setImageBitmap(ImageDecoder.decodeBitmap(ImageDecoder.createSource(a.file), (d, info, s) -> {
+                    int small = Math.min(info.getSize().getWidth(), info.getSize().getHeight());
+                    if (small > side) d.setTargetSize(info.getSize().getWidth() * side / small, info.getSize().getHeight() * side / small);
+                }));
+            } catch (IOException e) {
+                v.setImageResource(R.drawable.photo);
+            }
+            return v;
+        }
+        TextView t = label(14, text);
+        t.setText(a.name);
+        t.setSingleLine();
+        t.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+        t.setMaxWidth(dp(230));
+        t.setGravity(Gravity.CENTER_VERTICAL);
+        t.setMinHeight(dp(40));
+        t.setPadding(dp(12), 0, dp(14), 0);
+        t.setBackground(round(line, 14));
+        t.setCompoundDrawablesRelativeWithIntrinsicBounds(a.kind == Attach.SOUND ? R.drawable.sound : R.drawable.file, 0, 0, 0);
+        t.setCompoundDrawableTintList(ColorStateList.valueOf(dim));
+        t.setCompoundDrawablePadding(dp(8));
+        return t;
     }
 
     /** Строка-кнопка с текстом */

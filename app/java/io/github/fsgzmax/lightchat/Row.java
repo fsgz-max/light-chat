@@ -14,7 +14,7 @@ final class Row {
     String note = "";             // и чем оно кончилось
     List<CharSequence[]> cells;   // таблица
     Base.Message message;         // чья это строка
-    boolean last, open, live;     // последнее сообщение; размышления развёрнуты; ещё пишутся
+    boolean last, open, live;     // последнее сообщение; размышления развёрнуты, а у итога - ответ читается вслух; ещё пишутся
 
     Row(int kind, CharSequence text, String raw) { this.kind = kind; this.text = text; this.raw = raw; }
 

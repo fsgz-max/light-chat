@@ -20,10 +20,10 @@ import android.widget.TextView;
 /** Пустой экран: кольцо и приветствие. А пока модели на телефоне нет, здесь кнопка, которая её скачает, и ход скачивания */
 final class Hello extends ScrollView {
     private static final int WRAP = ViewGroup.LayoutParams.WRAP_CONTENT;
-    private static final String LICENSE = "https://huggingface.co/paulccg/Neutrino-2-Trellis/blob/main/LICENSE.md", HOW = Options.SITE + "#как-поставить";
+    private static final String HOW = Options.SITE + "#как-поставить";
 
     private final Look look;
-    private final Fetch fetch;
+    private Fetch fetch;
     private final Ring ring;
     private final TextView title, text, main, second, small;
     private String error;
@@ -33,7 +33,6 @@ final class Hello extends ScrollView {
     Hello(Context c, Look look) {
         super(c);
         this.look = look;
-        fetch = Fetch.get(c);
         setFillViewport(true); // посередине, а если не помещается - с прокруткой
         LinearLayout box = new LinearLayout(c);
         box.setOrientation(LinearLayout.VERTICAL);
@@ -47,11 +46,6 @@ final class Hello extends ScrollView {
         second = button(box, 8);
         small = line(box, 12.5f, look.dim, 20);
         small.setMovementMethod(LinkMovementMethod.getInstance());
-        SpannableStringBuilder s = new SpannableStringBuilder("Модель создала Fermion Research. Скачивая её, вы принимаете ");
-        link(s, "её лицензию", LICENSE);
-        s.append(": для личного некоммерческого использования модель бесплатна.\n\nФайл уже есть на компьютере? ");
-        link(s, "Как его переложить", HOW);
-        small.setText(s);
         addView(box);
     }
 
@@ -73,6 +67,15 @@ final class Hello extends ScrollView {
         p.topMargin = look.dp(above);
         box.addView(t, p);
         return t;
+    }
+
+    /** Чья модель и на каких условиях */
+    private void terms(Brain b) {
+        SpannableStringBuilder s = new SpannableStringBuilder("Модель создала " + b.maker + ". Скачивая её, вы принимаете ");
+        link(s, "её лицензию", b.gemma() ? "https://www.apache.org/licenses/LICENSE-2.0" : b.page + "/blob/main/LICENSE.md");
+        s.append(b.gemma() ? " Apache 2.0: модель бесплатна." : ": для личного некоммерческого использования модель бесплатна.").append("\n\nФайл уже есть на компьютере? ");
+        link(s, "Как его переложить", HOW);
+        small.setText(s);
     }
 
     private static void link(SpannableStringBuilder s, String text, String to) {
@@ -99,10 +102,14 @@ final class Hello extends ScrollView {
 
     private void update() {
         removeCallbacks(tick);
+        if (fetch != Fetch.get(getContext())) { // модель выбрали другую
+            fetch = Fetch.get(getContext());
+            terms(fetch.brain);
+        }
         fetch.look();
-        if (Engine.model(getContext()).canRead()) {
+        if (fetch.brain.at(getContext()).canRead()) {
             ring.words(-1);
-            say(null, error != null ? error : agent ? "Поставлю будильник или таймер, открою приложение, запишу заметку, подготовлю событие в календаре.\nКаждое действие сначала покажу вам." : "Модель работает прямо в телефоне.\nИнтернет ей не нужен.");
+            say(null, error != null ? error : agent ? "Поставлю будильник или таймер, открою приложение, запишу заметку, подготовлю событие в календаре.\nКаждое действие сначала покажу вам." : fetch.brain.name + " работает прямо в телефоне.\nИнтернет ей не нужен." + (fetch.brain.gemma() ? "\nПокажите ей фото или запишите голос: кнопка «+»." : ""));
             press(main, null, null, false);
             press(second, null, null, false);
             small.setVisibility(GONE);
@@ -110,9 +117,9 @@ final class Hello extends ScrollView {
         }
         int state = fetch.state();
         long done = fetch.done();
-        String got = Fetch.giga(done) + " из " + Fetch.giga(Fetch.SIZE) + "\u00a0ГБ";
+        String got = Fetch.giga(done) + " из " + Fetch.giga(fetch.brain.size) + "\u00a0ГБ";
         boolean metered = state == Fetch.WAITING && fetch.metered();
-        if (state == Fetch.NONE) ring.words(-1); else ring.part((float) done / Fetch.SIZE);
+        if (state == Fetch.NONE) ring.words(-1); else ring.part((float) done / fetch.brain.size);
         small.setVisibility(state == Fetch.NONE ? VISIBLE : GONE);
         if (state == Fetch.NONE && fetch.trouble() != null) {
             boolean fits = fetch.fits();
@@ -120,7 +127,7 @@ final class Hello extends ScrollView {
             press(main, "Попробовать ещё раз", v -> start(), true);
             press(second, fits ? null : "Освободить место", v -> room(), false);
         } else if (state == Fetch.NONE) {
-            say("Осталось скачать модель", Fetch.giga(Fetch.SIZE) + "\u00a0ГБ, один раз. Потом интернет не нужен: модель работает прямо в телефоне.");
+            say("Осталось скачать " + fetch.brain.name, Fetch.giga(fetch.brain.size) + "\u00a0ГБ, один раз. Потом интернет не нужен: модель работает прямо в телефоне.");
             press(main, "Скачать модель", v -> start(), true);
             press(second, null, null, false);
         } else if (state == Fetch.CHECKING) {
@@ -128,8 +135,8 @@ final class Hello extends ScrollView {
             press(main, null, null, false);
             press(second, null, null, false);
         } else {
-            long speed = fetch.speed(), left = speed == 0 ? 0 : (Fetch.SIZE - done) / speed;
-            if (state == Fetch.LOADING) say(done * 100 / Fetch.SIZE + "%", got + (speed == 0 ? "" : " · " + Math.max(1, speed / 1_000_000) + "\u00a0МБ/с · ещё " + time(left))
+            long speed = fetch.speed(), left = speed == 0 ? 0 : (fetch.brain.size - done) / speed;
+            if (state == Fetch.LOADING) say(done * 100 / fetch.brain.size + "%", got + (speed == 0 ? "" : " · " + Math.max(1, speed / 1_000_000) + "\u00a0МБ/с · ещё " + time(left))
                     + "\nПриложение можно закрыть: скачивание продолжится.");
             else say(metered ? "Жду Wi-Fi" : !fetch.online() ? "Жду сеть" : done > 0 ? "Связь прервалась" : "Подключаюсь", got + "\nСкачивание продолжится само, приложение можно закрыть.");
             press(main, metered ? "Скачать через эту сеть" : null, v -> start(), true);
@@ -157,7 +164,7 @@ final class Hello extends ScrollView {
         if (!fetch.metered()) { fetch.start(false); update(); return; }
         new AlertDialog.Builder(getContext()).setTitle("Скачать через эту сеть?")
                 .setMessage("Телефон считает, что трафик в ней ограничен. Так бывает с мобильным интернетом, раздачей с другого телефона и VPN. Модель занимает "
-                        + Fetch.giga(Fetch.SIZE) + "\u00a0ГБ." + (fetch.done() > 0 ? " Скачанные " + Fetch.giga(fetch.done()) + "\u00a0ГБ придётся загрузить заново." : ""))
+                        + Fetch.giga(fetch.brain.size) + "\u00a0ГБ." + (fetch.done() > 0 ? " Скачанные " + Fetch.giga(fetch.done()) + "\u00a0ГБ придётся загрузить заново." : ""))
                 .setNegativeButton("Подождать Wi-Fi", (d, i) -> { if (fetch.state() == Fetch.NONE) fetch.start(false); update(); })
                 .setPositiveButton("Скачать", (d, i) -> { fetch.start(true); update(); }).show();
     }

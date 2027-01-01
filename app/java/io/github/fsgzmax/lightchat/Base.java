@@ -10,7 +10,9 @@ import java.io.Writer;
 import java.text.DateFormat;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 /** Разговоры и сообщения на диске */
 final class Base extends SQLiteOpenHelper {
@@ -23,8 +25,27 @@ final class Base extends SQLiteOpenHelper {
         long id;
         boolean user;
         String text = "", thought = "";
+        /** Вопрос вместе с текстом приложенных файлов: таким его читает модель. sees - фото и звук она получит отдельно */
+        String full(boolean sees) {
+            if (files.isEmpty()) return text;
+            StringBuilder s = new StringBuilder();
+            for (Attach a : files) {
+                if (a.kind == Attach.TEXT) s.append("[Файл «").append(a.name).append("»]\n").append(a.text()).append("\n[Конец файла]\n\n");
+                else if (!sees) s.append(a.kind == Attach.PHOTO ? "[К вопросу приложено фото, но видеть его ты не можешь]\n\n" : "[К вопросу приложена запись голоса, но слышать её ты не можешь]\n\n");
+            }
+            return s.append(text).toString();
+        }
+
         int words, millis, first, end; // сколько слов модели, за сколько мс, мс до первого слова, чем кончилось
+        List<Attach> files = new ArrayList<>(); // что приложено к вопросу
+        Counts counts;                          // сводка об ответе; у старых ответов её нет
         List<Step> steps = new ArrayList<>(); // у вопроса - что модель делала на телефоне, чтобы на него ответить
+    }
+
+    /** Сводка: кто отвечал и чего это стоило телефону */
+    static final class Counts {
+        String model = "";
+        int read, reading, context, most, memory; // прочитано токенов и за сколько мс; занято в контексте и сколько в нём всего; память приложения, МБ
     }
 
     /** Действие на телефоне. Они же составляют журнал: он остаётся, и когда разговор удалён */
@@ -55,7 +76,9 @@ final class Base extends SQLiteOpenHelper {
         return one;
     }
 
-    private Base(Context c) { super(c, "chats.db", null, 1); }
+    private final java.io.File folder; // где лежат приложенные файлы
+
+    private Base(Context c) { super(c, "chats.db", null, 1); folder = Attach.folder(c); }
 
     @Override public void onConfigure(SQLiteDatabase db) { db.setForeignKeyConstraintsEnabled(true); }
 
@@ -73,6 +96,10 @@ final class Base extends SQLiteOpenHelper {
         db.execSQL("CREATE TABLE IF NOT EXISTS wikis(chat INTEGER PRIMARY KEY REFERENCES chats(id) ON DELETE CASCADE)"); // и те, где она ищет в Википедии
         db.execSQL("CREATE TABLE IF NOT EXISTS steps(id INTEGER PRIMARY KEY AUTOINCREMENT, question INTEGER NOT NULL, time INTEGER NOT NULL, state INTEGER NOT NULL, "
                 + "name TEXT NOT NULL, args TEXT NOT NULL, title TEXT NOT NULL, detail TEXT NOT NULL, result TEXT NOT NULL)");
+        db.execSQL("CREATE TABLE IF NOT EXISTS attached(id INTEGER PRIMARY KEY AUTOINCREMENT, message INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE, kind INTEGER NOT NULL, name TEXT NOT NULL, file TEXT NOT NULL)");
+        db.execSQL("CREATE TABLE IF NOT EXISTS counts(message INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE, model TEXT NOT NULL, read INTEGER NOT NULL, reading INTEGER NOT NULL, "
+                + "context INTEGER NOT NULL, most INTEGER NOT NULL, memory INTEGER NOT NULL)");
+        db.execSQL("CREATE INDEX IF NOT EXISTS by_message ON attached(message)");
         db.execSQL("CREATE INDEX IF NOT EXISTS by_question ON steps(question)");
     }
 
@@ -136,7 +163,44 @@ final class Base extends SQLiteOpenHelper {
                 list.add(m);
             }
         }
-        for (Message m : list) if (m.user) m.steps = steps("WHERE question=" + m.id + " ORDER BY id");
+        for (Message m : list) if (m.user) { m.steps = steps("WHERE question=" + m.id + " ORDER BY id"); m.files = files(m.id); } else m.counts = counts(m.id);
+        return list;
+    }
+
+    private List<Attach> files(long message) {
+        List<Attach> list = new ArrayList<>();
+        try (Cursor c = getReadableDatabase().rawQuery("SELECT kind, name, file FROM attached WHERE message=" + message + " ORDER BY id", null)) {
+            while (c.moveToNext()) list.add(new Attach(c.getInt(0), c.getString(1), new java.io.File(folder, c.getString(2))));
+        }
+        return list;
+    }
+
+    /** Имена всех приложенных файлов, которые ещё нужны */
+    Set<String> attached() {
+        Set<String> all = new HashSet<>();
+        try (Cursor c = getReadableDatabase().rawQuery("SELECT file FROM attached", null)) { while (c.moveToNext()) all.add(c.getString(0)); }
+        return all;
+    }
+
+    private Counts counts(long message) {
+        try (Cursor c = getReadableDatabase().rawQuery("SELECT model, read, reading, context, most, memory FROM counts WHERE message=" + message, null)) {
+            if (!c.moveToFirst()) return null;
+            Counts n = new Counts();
+            n.model = c.getString(0); n.read = c.getInt(1); n.reading = c.getInt(2); n.context = c.getInt(3); n.most = c.getInt(4); n.memory = c.getInt(5);
+            return n;
+        }
+    }
+
+    void put(long message, Counts n) {
+        ContentValues v = new ContentValues();
+        v.put("message", message); v.put("model", n.model); v.put("read", n.read); v.put("reading", n.reading); v.put("context", n.context); v.put("most", n.most); v.put("memory", n.memory);
+        getWritableDatabase().insertWithOnConflict("counts", null, v, SQLiteDatabase.CONFLICT_REPLACE);
+    }
+
+    /** Последние вопросы из всех разговоров, без повторов */
+    List<String> asked(int most) {
+        List<String> list = new ArrayList<>();
+        try (Cursor c = getReadableDatabase().rawQuery("SELECT text FROM messages WHERE user<>0 AND text<>'' GROUP BY text ORDER BY MAX(id) DESC LIMIT " + most, null)) { while (c.moveToNext()) list.add(c.getString(0)); }
         return list;
     }
 
@@ -182,6 +246,11 @@ final class Base extends SQLiteOpenHelper {
         v.put("words", m.words); v.put("millis", m.millis); v.put("first", m.first); v.put("ending", m.end);
         if (m.id != 0) { db.update("messages", v, "id=" + m.id, null); return; }
         m.id = db.insertOrThrow("messages", null, v);
+        for (Attach a : m.files) {
+            ContentValues f = new ContentValues();
+            f.put("message", m.id); f.put("kind", a.kind); f.put("name", a.name); f.put("file", a.file.getName());
+            db.insertOrThrow("attached", null, f);
+        }
         ContentValues t = new ContentValues();
         t.put("time", System.currentTimeMillis());
         db.update("chats", t, "id=" + chat, null);
@@ -193,7 +262,11 @@ final class Base extends SQLiteOpenHelper {
         Collections.reverse(all);
         for (Chat h : all) {
             to.write("==== " + h.title + " ====\n" + DateFormat.getDateTimeInstance(DateFormat.LONG, DateFormat.SHORT).format(h.time) + "\n\n");
-            for (Message m : messages(h.id)) to.write((m.user ? "Вы:\n" : "Модель:\n") + m.text.trim() + "\n\n");
+            for (Message m : messages(h.id)) {
+                to.write(m.user ? "Вы:\n" : "Модель:\n");
+                for (Attach a : m.files) to.write("[" + a.name + "]\n");
+                to.write(m.text.trim() + "\n\n");
+            }
             to.write("\n");
         }
     }

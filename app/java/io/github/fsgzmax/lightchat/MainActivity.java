@@ -2,25 +2,21 @@ package io.github.fsgzmax.lightchat;
 
 import android.Manifest;
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Insets;
 import android.os.Bundle;
-import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.AbsListView;
-import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.PopupMenu;
-import android.widget.TextView;
 import android.widget.Toast;
 import android.window.OnBackInvokedCallback;
 import android.window.OnBackInvokedDispatcher;
@@ -44,8 +40,12 @@ public final class MainActivity extends Activity implements Engine.Watcher, Rows
     private ListView list;
     private LinearLayout page;
     private Hello hello;
-    private TextView title;
+    private Head title;
     private Ask ask;
+    private Card card;
+    private ImageView chart;
+    private Plus plus;
+    private Voice voice;
     private final OnBackInvokedCallback back = () -> side.close(this);
 
     private long chat;                                             // 0 - новый разговор, которого ещё нет на диске
@@ -66,7 +66,11 @@ public final class MainActivity extends Activity implements Engine.Watcher, Rows
         engine = Engine.get(this);
         look.window(this);
         setContentView(build());
+        plus = new Plus(this, look, ask);
+        voice = new Voice(this, () -> { ready.clear(); refresh(); });
         openChat(state == null ? 0 : state.getLong("chat"));
+        if (state != null) ask.restore(state);
+        sweep();
         if (state != null && state.getLong("edited") != 0) edit(state.getLong("edited"));
     }
 
@@ -74,6 +78,7 @@ public final class MainActivity extends Activity implements Engine.Watcher, Rows
         super.onSaveInstanceState(out);
         out.putLong("chat", chat);
         out.putLong("edited", edited);
+        ask.save(out);
     }
 
     @Override protected void onStart() {
@@ -94,7 +99,19 @@ public final class MainActivity extends Activity implements Engine.Watcher, Rows
         super.onStop();
         engine.watch(null);
         engine.rest();
+        plus.end(true);
+        if (voice.listening()) { voice.quiet(); ask.listens(false); }
     }
+
+    @Override protected void onDestroy() {
+        super.onDestroy();
+        voice.close();
+    }
+
+    @Override protected void onActivityResult(int code, int result, Intent data) { plus.result(code, result, data); }
+
+    /** Удалить файлы, вопросов с которыми больше нет */
+    private void sweep() { Attach.sweep(this, base, ask.files); }
 
     // ---- сборка экрана ----
 
@@ -112,14 +129,16 @@ public final class MainActivity extends Activity implements Engine.Watcher, Rows
         ImageView menu = look.icon(R.drawable.menu, "Разговоры", look.text, 48), fresh = look.icon(R.drawable.fresh, "Новый разговор", look.text, 48);
         menu.setOnClickListener(v -> openSide());
         fresh.setOnClickListener(v -> openChat(0));
-        title = Look.strong(look.label(17, look.text));
-        title.setSingleLine();
-        title.setEllipsize(TextUtils.TruncateAt.END);
-        title.setPadding(look.dp(8), 0, look.dp(8), 0);
-        bar.addView(menu);
-        bar.addView(title, new LinearLayout.LayoutParams(0, WRAP, 1));
-        bar.addView(fresh);
-        page.addView(bar, new LinearLayout.LayoutParams(FILL, look.dp(54)));
+        title = new Head(this, look, this::brain);
+        chart = look.icon(R.drawable.chart, "Сводка об ответе", look.dim, 48);
+        chart.setOnClickListener(v -> { Engine.prefs(this).edit().putBoolean("card", card.getVisibility() != View.VISIBLE).apply(); card(); });
+        for (View v : new View[] { menu, title, chart, fresh }) bar.addView(v, new LinearLayout.LayoutParams(v == title ? 0 : WRAP, WRAP, v == title ? 1 : 0));
+        page.addView(bar, new LinearLayout.LayoutParams(FILL, WRAP));
+        bar.setMinimumHeight(look.dp(54));
+        card = new Card(this, look);
+        LinearLayout.LayoutParams under = new LinearLayout.LayoutParams(FILL, WRAP);
+        under.setMargins(look.dp(12), look.dp(2), look.dp(12), look.dp(4));
+        page.addView(card, under);
 
         FrameLayout middle = new FrameLayout(this);
         rows = new Rows(this, look, this);
@@ -153,9 +172,28 @@ public final class MainActivity extends Activity implements Engine.Watcher, Rows
 
     // ---- разговор ----
 
+    private void brain() {
+        if (engine.busy()) { say("Сначала дождитесь ответа"); return; }
+        Brain.choose(this, look, () -> {
+            engine.arrived();
+            openChat(Brain.chosen(this).at(this).canRead() ? chat : 0); // без файла модели продолжать нечем: на пустом экране есть кнопка, которая его скачает
+        });
+    }
+
+    /** Сводка о последнем ответе разговора */
+    private void card() {
+        boolean on = Engine.prefs(this).getBoolean("card", false);
+        card.setVisibility(on ? View.VISIBLE : View.GONE);
+        chart.setImageTintList(android.content.res.ColorStateList.valueOf(on ? look.link : look.dim));
+        Base.Message last = null;
+        for (Base.Message m : messages) if (!m.user) last = m;
+        if (on) card.show(last);
+    }
+
     private void openChat(long id) {
+        if (voice.reads() != 0 || voice.listening()) { voice.quiet(); ask.listens(false); }
         chat = id;
-        agent = id == 0 ? Engine.prefs(this).getBoolean("agent", false) : base.agent(id);
+        agent = !Brain.chosen(this).gemma() && (id == 0 ? Engine.prefs(this).getBoolean("agent", false) : base.agent(id));
         wiki = finds();
         edited = 0;
         messages = id == 0 ? new ArrayList<>() : base.messages(id);
@@ -165,7 +203,7 @@ public final class MainActivity extends Activity implements Engine.Watcher, Rows
         live = Collections.emptyList();
         String name = "Новый разговор";
         if (id != 0) for (Base.Chat h : base.chats()) if (h.id == id) name = h.title;
-        title.setText(name);
+        title.show(name);
         refresh();
         list.post(() -> list.setSelection(rows.getCount() - 1));
         typed();
@@ -184,18 +222,18 @@ public final class MainActivity extends Activity implements Engine.Watcher, Rows
         mode();
         buttons();
         String s = ask.text();
-        if (!s.trim().isEmpty()) engine.typing(chat, edited, s, ask.depth(), wiki);
+        if (!s.trim().isEmpty() && ask.files.isEmpty()) engine.typing(chat, edited, s, ask.depth(), wiki);
     }
 
     private void mode() {
         List<String> all = new ArrayList<>();
         for (Base.Message m : messages) if (m.user) all.add(m.text);
         if (!ask.text().isEmpty()) all.add(ask.text());
-        ask.mode(agent, Wiki.all(this).isEmpty() ? null : wiki, all);
+        ask.mode(agent, Wiki.all(this).isEmpty() || Brain.chosen(this).gemma() ? null : wiki, all);
     }
 
     /** Ищет ли модель в Википедии в этом разговоре */
-    private boolean finds() { return !Wiki.all(this).isEmpty() && (chat == 0 ? Engine.prefs(this).getBoolean("wiki", true) : base.wiki(chat)); }
+    private boolean finds() { return !Brain.chosen(this).gemma() && !Wiki.all(this).isEmpty() && (chat == 0 ? Engine.prefs(this).getBoolean("wiki", true) : base.wiki(chat)); }
 
     @Override public void wiki() {
         wiki = !wiki;
@@ -214,18 +252,35 @@ public final class MainActivity extends Activity implements Engine.Watcher, Rows
         openChat(0);
     }
 
+    @Override public void plus(View at) { plus.menu(at); }
+
+    @Override public void dictate() {
+        if (voice.listening()) { voice.heard(); return; }
+        if (!Plus.mic(this)) return;
+        String before = ask.text().isBlank() ? "" : ask.text().trim() + " ";
+        voice.listen(new Voice.Ear() {
+            @Override public void heard(String s) { ask.put(before + s); }
+            @Override public void ended(String trouble) { ask.listens(false); if (trouble != null) say(trouble); }
+        });
+        ask.listens(true);
+    }
+
+    @Override public void speak(Row r) { if (voice.reads() == r.message.id) voice.quiet(); else voice.read(r.message.id, r.message.text); }
+
     @Override public void send() {
         if (engine.busy()) {
             if (engine.chat() == chat) engine.stop(); else say("Дождитесь ответа в другом разговоре");
             return;
         }
+        if (voice.listening() || voice.reads() != 0) { voice.quiet(); ask.listens(false); }
         String s = ask.text().trim();
-        if (s.isEmpty()) return;
-        if (!Engine.model(this).canRead()) { say("Сначала скачайте модель"); return; }
+        if (s.isEmpty() && ask.files.isEmpty()) return;
+        if (s.isEmpty() && ask.files.get(0).kind != Attach.SOUND) s = ask.files.get(0).kind == Attach.PHOTO ? "Что на фото?" : "Перескажи коротко"; // а запись голоса - сама вопрос
+        if (!Brain.chosen(this).at(this).canRead()) { say("Сначала скачайте модель"); return; }
         if (chat == 0) {
-            String name = s.replaceAll("\\s+", " ");
+            String name = (s.isEmpty() ? ask.files.get(0).name : s).replaceAll("\\s+", " ");
             chat = base.newChat(name.length() > 60 ? name.substring(0, 60).trim() + "…" : name, agent, wiki);
-            title.setText(name);
+            title.show(name);
         }
         if (edited != 0) base.cut(chat, edited);
         edited = 0;
@@ -233,8 +288,10 @@ public final class MainActivity extends Activity implements Engine.Watcher, Rows
         Base.Message m = new Base.Message();
         m.user = true;
         m.text = s;
+        m.files.addAll(ask.files);
         base.put(chat, m);
-        ask.input.setText("");
+        ask.clear();
+        sweep();
         hideKeys(); // ответ удобнее читать на весь экран
         answer();
     }
@@ -269,30 +326,20 @@ public final class MainActivity extends Activity implements Engine.Watcher, Rows
     @Override public boolean menu(View at, Row r) {
         PopupMenu p = new PopupMenu(this, at, r.kind == Row.QUESTION ? Gravity.END : Gravity.START);
         p.getMenu().add("Скопировать").setOnMenuItemClickListener(i -> { Rows.copy(this, r.message.text); return true; });
-        p.getMenu().add("Выделить часть").setOnMenuItemClickListener(i -> { select(r.message.text); return true; });
+        p.getMenu().add("Выделить часть").setOnMenuItemClickListener(i -> { Rows.select(this, look, r.message.text); return true; });
         p.getMenu().add("Поделиться").setOnMenuItemClickListener(i -> {
             startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, r.message.text), null));
             return true;
         });
         if (r.kind == Row.QUESTION && r.last && !engine.busy()) p.getMenu().add("Изменить вопрос").setOnMenuItemClickListener(i -> {
             edit(r.message.id);
-            ask.input.setText(r.message.text);
-            ask.input.setSelection(ask.input.length());
-            ask.input.requestFocus();
+            ask.clear();
+            for (Attach a : r.message.files) ask.add(a);
+            ask.put(r.message.text);
             return true;
         });
         p.show();
         return true;
-    }
-
-    private void select(String s) {
-        TextView t = look.label(16, look.text);
-        t.setText(s);
-        t.setTextIsSelectable(true);
-        t.setPadding(look.dp(24), look.dp(20), look.dp(24), 0);
-        android.widget.ScrollView scroll = new android.widget.ScrollView(this);
-        scroll.addView(t);
-        new AlertDialog.Builder(this).setView(scroll).setPositiveButton("Готово", null).show();
     }
 
     private void hideKeys() {
@@ -306,9 +353,12 @@ public final class MainActivity extends Activity implements Engine.Watcher, Rows
 
     @Override public void onEngine() {
         boolean busy = engine.busy();
-        if (wasBusy && !busy && chat != 0) { messages = base.messages(chat); live = Collections.emptyList(); }
+        boolean ended = wasBusy && !busy && chat != 0;
+        if (ended) { messages = base.messages(chat); live = Collections.emptyList(); }
         wasBusy = busy;
         refresh();
+        Base.Message last = messages.isEmpty() ? null : messages.get(messages.size() - 1);
+        if (ended && last != null && !last.user && last.end != Core.STOPPED && !last.text.isEmpty() && Engine.prefs(this).getBoolean("aloud", false)) voice.read(last.id, last.text);
     }
 
     private void buttons() { ask.buttons(engine.busy() && engine.chat() == chat); }
@@ -351,6 +401,7 @@ public final class MainActivity extends Activity implements Engine.Watcher, Rows
         if (error != null && !none && !engine.busy() && !error.equals(told)) { told = error; Toast.makeText(this, error, Toast.LENGTH_LONG).show(); }
         if (error == null) told = null;
         buttons();
+        card();
     }
     private String told; // о какой ошибке уже сказали
 
@@ -373,7 +424,7 @@ public final class MainActivity extends Activity implements Engine.Watcher, Rows
             r.addAll(Markdown.rows(m.text, look, isLive));
             if (!isLive) r.add(new Row(Row.FOOT, "", idle(m) ? "Действий не было" : ""));
         }
-        for (Row x : r) { x.message = isLive ? null : m; x.last = last; }
+        for (Row x : r) { x.message = isLive ? null : m; x.last = last; if (x.kind == Row.FOOT) x.open = voice.reads() == m.id; }
         if (isLive) for (Row x : r) x.message = liveMessage(m);
         return r;
     }
@@ -416,35 +467,18 @@ public final class MainActivity extends Activity implements Engine.Watcher, Rows
     @Override public void pick(Base.Chat h) { openChat(h.id); side.close(this); }
 
     @Override public void hold(Base.Chat h) {
-        new AlertDialog.Builder(this).setTitle(h.title).setItems(new String[] { "Переименовать", "Удалить" }, (d, i) -> { if (i == 0) rename(h); else delete(h); }).show();
-    }
-
-    private void rename(Base.Chat h) {
-        EditText e = new EditText(this);
-        e.setText(h.title);
-        e.setSingleLine();
-        e.setSelectAllOnFocus(true);
-        FrameLayout box = new FrameLayout(this);
-        box.setPadding(look.dp(20), look.dp(8), look.dp(20), 0);
-        box.addView(e);
-        new AlertDialog.Builder(this).setTitle("Название разговора").setView(box).setNegativeButton("Отмена", null).setPositiveButton("Сохранить", (d, i) -> {
-            String s = e.getText().toString().trim();
-            if (s.isEmpty()) return;
+        Side.change(this, look, h, s -> {
             base.rename(h.id, s);
-            if (h.id == chat) title.setText(s);
+            if (h.id == chat) title.show(s);
             side.show(base.chats(), chat);
-        }).show();
-        e.requestFocus();
-    }
-
-    private void delete(Base.Chat h) {
-        if (engine.busy() && engine.chat() == h.id) { say("Сначала остановите ответ"); return; }
-        new AlertDialog.Builder(this).setTitle("Удалить разговор?").setMessage(h.title).setNegativeButton("Отмена", null).setPositiveButton("Удалить", (d, i) -> {
+        }, () -> {
+            if (engine.busy() && engine.chat() == h.id) { say("Сначала остановите ответ"); return; }
             base.delete(h.id);
             engine.forget(h.id);
+            sweep();
             if (h.id == chat) openChat(0);
             side.show(base.chats(), chat);
-        }).show();
+        });
     }
 
     @Override public void options() { side.close(this); startActivity(new Intent(this, Options.class)); }

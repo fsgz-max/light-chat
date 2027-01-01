@@ -7,6 +7,10 @@ import android.content.SharedPreferences;
 import android.os.BatteryManager;
 import android.os.PowerManager;
 import android.os.SystemClock;
+import java.io.File;
+import java.nio.file.Files;
+import java.util.Arrays;
+import java.util.Comparator;
 
 /**
  * Сколько сил тратить на ответ. Самый быстрый темп каждой ступени задаёт настройка, а когда корпус подходит к пределу температуры,
@@ -53,7 +57,7 @@ final class Heat {
 
     /**
      * Назначить движку темп. Вызывается раз в пару секунд, пока он работает.
-     * reading - читает вопрос: это недолго, а ждать первого слова обиднее всего, поэтому пока не горячо, читают все ядра
+     * handle - наш движок, 0 - отвечает Gemma; reading - читает вопрос: это недолго, а ждать первого слова обиднее всего, поэтому пока не горячо, читают все ядра
      */
     void care(long handle, SharedPreferences prefs, boolean reading) {
         int mode = prefs.getInt("heat", FAIR), limit = prefs.getInt("limit", LIMIT);
@@ -76,11 +80,11 @@ final class Heat {
             slow = clamp(least + extra + 0.3 * (degrees + 20 * trend - limit + 0.5), least, MOST); // смотрим на 20 секунд вперёд и начинаем чуть заранее
         }
         held = slow > least + 0.05 && limit != 0;
-        if (Core.gpu(handle).isEmpty()) { // всё считает процессор: темпа видеоядра нет, а без самого быстрого ядра ответа не дождаться. Поэтому работают все, но с передышками
+        if (handle == 0 || Core.gpu(handle).isEmpty()) { // Gemma частоту видеоядра менять не даёт. Или всё считает процессор: темпа видеоядра нет, а без самого быстрого ядра ответа не дождаться. Поэтому работают все, но с передышками
             share = reading ? 0 : Math.max(0, slow - LEAST[FAIR]);
             pause = 0;
             if (reading) ended = 0;
-            Core.effort(handle, 0, slow > 0, 0);
+            if (handle != 0) Core.effort(handle, 0, slow > 0, 0);
             return;
         }
         pause = (int) (180 * Math.max(0, slow - REST));
@@ -97,6 +101,32 @@ final class Heat {
         Intent battery = app.registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED)); // не умеет - судим по батарее
         int t = battery == null ? 0 : battery.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0);
         return t == 0 ? Float.NaN : t / 10f + 3;
+    }
+
+    /** Ядра для вычислений, начиная с самого быстрого */
+    static int[] cores() {
+        long[] speed = new long[Runtime.getRuntime().availableProcessors()];
+        for (int i = 0; i < speed.length; i++) {
+            try {
+                speed[i] = Long.parseLong(new String(Files.readAllBytes(new File("/sys/devices/system/cpu/cpu" + i + "/cpufreq/cpuinfo_max_freq").toPath())).trim());
+            } catch (Exception e) {
+                speed[i] = i; // обычно быстрые ядра идут последними
+            }
+        }
+        return pick(speed);
+    }
+
+    /** Не больше шести самых быстрых. Экономичные - только если остальных меньше четырёх: иначе быстрые больше ждут их, чем выигрывают */
+    private static int[] pick(long[] speed) {
+        int n = speed.length;
+        Integer[] order = new Integer[n];
+        for (int i = 0; i < n; i++) order[i] = i;
+        Arrays.sort(order, Comparator.comparingLong((Integer i) -> -speed[i]).thenComparingInt(i -> -i));
+        int big = 0;
+        for (long s : speed) if (s > speed[order[n - 1]]) big++;
+        int[] v = new int[Math.min(big >= 4 ? big : 6, Math.min(6, Math.max(1, n - 2)))];
+        for (int i = 0; i < v.length; i++) v[i] = order[i];
+        return v;
     }
 
     private static double clamp(double x, double from, double to) { return Math.max(from, Math.min(to, x)); }
