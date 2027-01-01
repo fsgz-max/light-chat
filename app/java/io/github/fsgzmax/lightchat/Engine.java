@@ -372,8 +372,8 @@ final class Engine {
         return ((think == AGENT ? Phone.ORDERS + "\n" : "") + (wiki ? Wiki.orders(app) + "\n" : "") + instructions(prefs)).trim();
     }
 
-    private static String tools(int think, boolean wiki) {
-        String all = think == AGENT ? Phone.TOOLS : "[]";
+    private String tools(int think, boolean wiki) {
+        String all = think != AGENT ? "[]" : gemma != null ? Phone.EASY : Phone.TOOLS;
         return wiki ? all.substring(0, all.length() - 1) + (think == AGENT ? "," : "") + Wiki.tool() + "]" : all;
     }
 
@@ -429,7 +429,9 @@ final class Engine {
             List<String> questions = new ArrayList<>();
             for (Base.Message m : all) if (m.user) questions.add(m.text);
             questions.add(question.text);
-            Preset preset = think == AGENT ? Preset.AGENT : Preset.of(prefs, questions);
+            boolean act = think == AGENT;
+            int deep = act ? Brain.chosen(prefs).care : think; // для Gemma
+            Preset preset = act ? Preset.AGENT : Preset.of(prefs, questions);
             if (gemma == null) tune(preset);
             Gemma.Taste taste = new Gemma.Taste(preset, prefs);
             StringBuilder calls = new StringBuilder();
@@ -445,7 +447,7 @@ final class Engine {
                         if (paused != 0) began += System.currentTimeMillis() - paused; // пока хозяин думал, модель не писала
                         paused = 0;
                         reply.words++;
-                        state = kind == Core.CALL && think != AGENT ? FINDING : WRITING;
+                        state = kind == Core.CALL && !act ? FINDING : WRITING;
                         if (kind == Core.THOUGHT) reply.thought = thought.append(s).toString(); else if (kind == Core.CALL) calls.append(s); else reply.text = text.append(s).toString();
                     }
                 }
@@ -461,16 +463,16 @@ final class Engine {
                     base.put(id, out);
                 }
             };
-            int[] r = stopped ? new int[] { Core.STOPPED, 0, 0, 0, 0 } : gemma != null ? gemma.ask(id, all, question, wiki ? Phone.day() + "\n" + orders(0, true) : orders(0, false), wiki ? Wiki.tool() : null, think, taste, sink, () -> stopped) : Core.ask(handle, bytes(question.full(false)), Math.max(think, 0), now(think, wiki), tool(think, wiki, 0), sink);
+            int[] r = stopped ? new int[] { Core.STOPPED, 0, 0, 0, 0 } : gemma != null ? gemma.ask(id, all, question, (wiki ? Phone.day() + "\n" : "") + orders(think, wiki), act || wiki ? tools(think, wiki) : null, act ? Phone.week() + "\n\n" : "", deep, taste, sink, () -> stopped) : Core.ask(handle, bytes(question.full(false)), Math.max(think, 0), now(think, wiki), tool(think, wiki, 0), sink);
             for (int n = 0; calls.length() > 0 && r[0] == Core.DONE; n++) {
                 String now = calls.toString();
                 paused = System.currentTimeMillis();
                 calls.setLength(0);
-                List<Base.Step> did = agent.act(question.id, now, think == AGENT, x -> { synchronized (this) { if (!out.steps.contains(x)) out.steps.add(x); } tell(); });
+                List<Base.Step> did = agent.act(question, now, act, x -> { synchronized (this) { if (!out.steps.contains(x)) out.steps.add(x); } tell(); });
                 if (gemma == null) for (Base.Step s : did) Core.result(handle, bytes(s.name), bytes(s.result));
-                if (stopped || n == Agent.ROUNDS) { r[0] = stopped ? Core.STOPPED : Core.LOOP; break; }
+                if (stopped || n == Agent.ROUNDS) { r[0] = stopped ? Core.STOPPED : Core.LOOP; if (gemma != null) gemma.forget(); break; }
                 synchronized (this) { state = READING; percent = 0; for (StringBuilder b : List.of(thought, text)) if (b.length() > 0) b.append("\n\n"); }
-                int[] next = gemma != null ? gemma.more(did, n + 1 >= Wiki.ROUNDS, think, taste, sink, () -> stopped) : Core.ask(handle, null, Math.max(think, 0), now(think, wiki), tool(think, wiki, n + 1), sink);
+                int[] next = gemma != null ? gemma.more(did, n + 1 >= (act ? Agent.ROUNDS : Wiki.ROUNDS), deep, taste, sink, () -> stopped) : Core.ask(handle, null, Math.max(think, 0), now(think, wiki), tool(think, wiki, n + 1), sink);
                 r[0] = next[0]; r[2] += next[2]; r[4] += next[4];
             }
             out.end = r[0]; out.words = r[2]; out.first = r[3]; out.millis = r[4];

@@ -17,6 +17,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.regex.Pattern;
 import org.json.JSONException;
 import org.json.JSONObject;
 
@@ -53,6 +54,10 @@ final class Phone {
             + tool("read_note", "Прочитать заметку", "\"title\":" + word("Название"), "\"title\"") + ","
             + tool("list_notes", "Показать названия всех заметок", "", "") + "]";
 
+    /** Для Gemma: прибавить полтора часа к нынешнему времени в уме она не может, пусть это сделает телефон */
+    static final String EASY = TOOLS.substring(0, TOOLS.length() - 1) + "," + tool("set_alarm_in", "Напомнить или разбудить через столько-то минут от нынешнего времени, когда хозяин говорит «через …». Для «за час до …» не годится: там нужен set_alarm",
+            "\"minutes\":{\"description\":\"Через сколько минут\",\"type\":\"number\"},\"title\":" + word("О чём напомнить, если хозяин сказал"), "\"minutes\"") + "]";
+
     private static String word(String about) { return "{\"description\":\"" + about + "\",\"type\":\"string\"}"; }
 
     private static String tool(String name, String about, String fields, String must) {
@@ -66,10 +71,18 @@ final class Phone {
     /** Без часов: с этого начинается разговор с Gemma, и каждую минуту перечитывать его незачем */
     static String day() { return "Сегодня " + LocalDateTime.now().format(DateTimeFormatter.ofPattern("d MMMM yyyy 'года'", RU)) + "."; }
 
+    /** Который час и какие числа у ближайших дней: считать даты Gemma не умеет, а из готового списка выбирает верно */
+    static String week() {
+        StringBuilder s = new StringBuilder(now()).append(" Ближайшие дни:");
+        LocalDateTime t = LocalDateTime.now();
+        for (int i = 1; i <= 7; i++) s.append(i == 1 ? " завтра, " : i == 2 ? "; послезавтра, " : "; ").append(t.plusDays(i).format(DateTimeFormatter.ofPattern("EEEE — yyyy-MM-dd", RU)));
+        return s + ".";
+    }
+
     /** Как назвать действие, если до дела не дошло */
     static String title(String name) {
         switch (name) {
-            case "set_alarm": return "Поставить будильник";
+            case "set_alarm": case "set_alarm_in": return "Поставить будильник";
             case "set_timer": return "Запустить таймер";
             case "add_event": return "Событие в календаре";
             case "open_app": return "Открыть приложение";
@@ -78,6 +91,20 @@ final class Phone {
             case Wiki.FIND: return "Поиск в Википедии";
             default: return "Непонятное действие";
         }
+    }
+
+    /** Есть ли в вопросе хозяина слова, которыми просят о таком действии */
+    static boolean asked(String name, String question) {
+        String words;
+        switch (name) {
+            case "set_alarm": case "set_alarm_in": words = "будильник|буди|напомн|alarm|wake|remind"; break;
+            case "set_timer": words = "таймер|засек|timer"; break;
+            case "add_event": words = "календар|событи|встреч|напомн|calendar|event|meeting|remind"; break;
+            case "open_app": words = "откр|запуст|включ|open|launch|start|run"; break;
+            case "write_note": words = "запиш|допиш|впиш|добав|внес|сохран|запомн|write|add|save|remember"; break;
+            default: return false;
+        }
+        return Pattern.compile(words + "|сделай|выполни|do what").matcher(question.toLowerCase(RU).replace('ё', 'е')).find();
     }
 
     /** Понять, чего хочет модель. Всё, что она написала, проверяется: ошибиться может и она */
@@ -94,6 +121,13 @@ final class Phone {
                             .putExtra(AlarmClock.EXTRA_MESSAGE, about).putExtra(AlarmClock.EXTRA_SKIP_UI, true), "приложения с будильником");
                     return "Будильник поставлен, сработает " + when;
                 });
+            }
+            case "set_alarm_in": {
+                double m = a.optDouble("minutes", 0);
+                if (!(m >= 1) || m >= 1440) throw new Refusal("Напомнить можно через время от минуты до суток. На более далёкий день вызови add_event");
+                try {
+                    return check(c, "set_alarm", new JSONObject().put("time", LocalTime.now().plusMinutes(Math.round(m)).format(DateTimeFormatter.ofPattern("HH:mm"))).put("title", a.optString("title")));
+                } catch (JSONException e) { throw new IOException(e); }
             }
             case "set_timer": {
                 double m = a.optDouble("minutes", 0);

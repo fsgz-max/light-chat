@@ -71,7 +71,7 @@ public final class Options extends Page {
         for (Wiki w : wikis) action(w.name(), w.about(), () -> forget(w));
         action(wikis.isEmpty() ? "Подключить файл" : "Подключить ещё файл", "Модель будет искать в нём то, чего не знает, — без интернета. Подойдут файлы .zim с Википедией, например из приложения Kiwix", this::pick);
 
-        card(gemma ? "Действия на телефоне. Умеет только Neutrino-2" : "Действия на телефоне");
+        card("Действия на телефоне");
         action("Журнал действий", "Что модель делала и что вы не разрешили", () -> startActivity(new Intent(this, Journal.class)));
         action("Заметки", "Обычные текстовые файлы в папке «Документы/Лёгкий чат»", null);
 

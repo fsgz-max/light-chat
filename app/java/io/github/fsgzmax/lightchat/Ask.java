@@ -234,7 +234,6 @@ final class Ask extends LinearLayout {
     void mode(boolean agent, Boolean finds, List<String> questions) {
         this.agent = agent;
         input.setHint(hint());
-        modes.setVisibility(Brain.chosen(prefs).gemma() ? GONE : VISIBLE); // действовать умеет только Neutrino-2
         light(plain, !agent, 0, 17);
         light(acts, agent, 0, 17);
         plain.setContentDescription("Чат: модель только отвечает");

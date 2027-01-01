@@ -13,7 +13,7 @@ final class Brain {
     private static final String SITE = "https://huggingface.co/";
     // Размер, сумма SHA-256 и версия файла - именно те, с которыми проверены движки
     static final Brain
-            NEUTRINO = new Brain("neutrino", "Neutrino-2", "Fermion Research", "Самая большая: 26,4 млрд параметров. Умеет действовать на телефоне: «Агент»", 0, 0, 0,
+            NEUTRINO = new Brain("neutrino", "Neutrino-2", "Fermion Research", "Самая большая: 26,4 млрд параметров. Пишет медленнее, понимает только текст", 0, 0, 0,
                     "model.gguf", 5_230_688_960L, "5fcc2171c2c6ac803b92b3c230434cf41f069fe214894e3435fcc9ada38f795f", "paulccg/Neutrino-2-Trellis", "1a95f514574a8f35dc73376b117d619317fc1b5a/Neutrino-2-Trellis.gguf"),
             E4B = new Brain("e4b", "Gemma 4 E4B", "Google", "Пишет быстрее, понимает фото и звук", 12, 4450, 880,
                     "gemma-4-E4B-it.litertlm", 3_659_530_240L, "0b2a8980ce155fd97673d8e820b4d29d9c7d99b8fa6806f425d969b145bd52e0", "litert-community/gemma-4-E4B-it-litert-lm", "28299f30ee4d43294517a4ac93abd6163412f07f/gemma-4-E4B-it.litertlm"),
@@ -24,10 +24,11 @@ final class Brain {
     final String key, name, maker, note, file, sum, page, from;
     final long size;
     private final int least, step; // память с контекстом 4К и прибавка за каждые следующие 4К, МБ: замерено на Galaxy S24 Ultra
+    final int care;           // насколько обдумывать действия на телефоне: E4B справляется сразу, E2B без этого путается
     private final int memory; // для телефонов со скольки гигабайтами памяти она рассчитана; 0 - для любых
 
     private Brain(String key, String name, String maker, String note, int memory, int least, int step, String file, long size, String sum, String page, String from) {
-        this.key = key; this.name = name; this.maker = maker; this.note = note; this.memory = memory; this.least = least; this.step = step;
+        this.key = key; this.name = name; this.maker = maker; this.note = note; this.memory = memory; this.least = least; this.step = step; this.care = key.equals("e2b") ? 20 : 0;
         this.file = file; this.size = size; this.sum = sum; this.page = SITE + page; this.from = SITE + page + "/resolve/" + from;
     }
 

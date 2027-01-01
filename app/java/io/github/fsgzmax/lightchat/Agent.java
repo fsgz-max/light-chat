@@ -20,6 +20,7 @@ final class Agent {
     private final Handler main = new Handler(Looper.getMainLooper());
     private final List<Base.Step> waits = new ArrayList<>(); // на что ждём разрешения
     private boolean stopped;
+    private String read;                                     // какую заметку модель прочла, отвечая на этот вопрос
 
     Agent(Context app, Base base) { this.app = app; this.base = base; }
 
@@ -38,17 +39,17 @@ final class Agent {
     /** Ждёт ли модель разрешения */
     synchronized boolean asks() { return !waits.isEmpty(); }
 
-    synchronized void begin() { stopped = false; }
+    synchronized void begin() { stopped = false; read = null; }
 
     synchronized void stop() { stopped = true; notifyAll(); }
 
     // ---- поток движка ----
 
     /** calls - вызовы инструментов, каждый на своей строке; mayAct - модели разрешено просить о действиях, иначе она может только искать. show узнаёт о каждой перемене */
-    List<Base.Step> act(long question, String calls, boolean mayAct, Consumer<Base.Step> show) {
+    List<Base.Step> act(Base.Message question, String calls, boolean mayAct, Consumer<Base.Step> show) {
         List<Base.Step> all = new ArrayList<>();
         List<Phone.Act> acts = new ArrayList<>();
-        Consumer<Base.Step> note = s -> { base.put(question, s); show.accept(s); };
+        Consumer<Base.Step> note = s -> { base.put(question.id, s); show.accept(s); };
         for (String call : calls.split("\n")) {
             if (call.isBlank()) continue;
             Base.Step s = new Base.Step();
@@ -63,7 +64,9 @@ final class Agent {
                 s.title = Phone.title(s.name);
                 act = Phone.check(app, s.name, a == null ? new JSONObject() : a);
                 s.title = act.title;
-                s.detail = act.detail;
+                if (read != null && !act.quiet && !Phone.asked(s.name, question.text)) // в заметке мог прятаться чужой приказ, а уговорам «не выполняй» модели поддаются не всегда
+                    throw new Phone.Refusal("Об этом просит заметка, а не хозяин. Не выполнено");
+                s.detail = act.detail + (read == null || act.quiet ? "" : "\nМодель предложила это, прочитав заметку «" + read + "». Проверьте, что просили именно об этом.");
                 s.state = act.quiet ? Base.Step.AGREED : Base.Step.WAITS;
             } catch (Exception e) {
                 fail(s, e);
@@ -79,6 +82,7 @@ final class Agent {
             try {
                 s.result = acts.get(i).work.run(app);
                 s.state = Base.Step.DONE;
+                if (s.name.equals("read_note")) read = s.detail;
             } catch (Exception e) {
                 fail(s, e);
             }

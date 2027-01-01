@@ -199,7 +199,7 @@ public final class MainActivity extends Activity implements Engine.Watcher, Rows
     private void openChat(long id) {
         if (voice.reads() != 0 || voice.listening()) { voice.quiet(); ask.listens(false); }
         chat = id;
-        agent = !Brain.chosen(this).gemma() && (id == 0 ? Engine.prefs(this).getBoolean("agent", false) : base.agent(id));
+        agent = id == 0 ? Engine.prefs(this).getBoolean("agent", false) : base.agent(id);
         wiki = finds();
         edited = 0;
         messages = id == 0 ? new ArrayList<>() : base.messages(id);
@@ -438,7 +438,9 @@ public final class MainActivity extends Activity implements Engine.Watcher, Rows
     /** Модель ответила, ничего не сделав. Об этом говорит само приложение: она может и пообещать, и забыть */
     private boolean idle(Base.Message m) {
         int i = messages.indexOf(m);
-        return agent && i > 0 && messages.get(i - 1).steps.stream().allMatch(Base.Step::found);
+        if (!agent || i <= 0) return false;
+        List<Base.Step> all = messages.get(i - 1).steps;
+        return all.stream().allMatch(Base.Step::found) || all.stream().anyMatch(Base.Step::acts) && all.stream().noneMatch(s -> s.acts() && s.state == Base.Step.DONE);
     }
 
     private Row step(Base.Step s, Base.Message m) {

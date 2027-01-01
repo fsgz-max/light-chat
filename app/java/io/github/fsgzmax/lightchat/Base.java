@@ -59,6 +59,9 @@ final class Base extends SQLiteOpenHelper {
         /** Это поиск в Википедии: на телефоне он ничего не меняет и в журнал не попадает */
         boolean found() { return name.equals(Wiki.FIND); }
 
+        /** Это действие что-то меняет: прочесть заметку или поискать - не в счёт */
+        boolean acts() { return !found() && !name.equals("read_note") && !name.equals("list_notes"); }
+
         /** Чем кончилось, для хозяина */
         String end() {
             if (state == WAITS) return "";
