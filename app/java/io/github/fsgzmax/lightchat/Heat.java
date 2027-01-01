@@ -31,7 +31,8 @@ final class Heat {
     private double extra, trend;                   // замедление, накопленное за время выше предела; на сколько градусов в секунду теплеет
     private long looked;                           // когда смотрели в прошлый раз, мс
     private boolean told;                          // система умеет сообщать температуру корпуса
-    private volatile float degrees = Float.NaN;
+    private volatile float degrees = Float.NaN, seen = Float.NaN; // по какой судит темп; последняя известная
+    private volatile long saw;                     // когда её узнали, мс
     private volatile boolean held;
     private volatile int pause;
     private double share;                          // без видеоядра: какую долю времени, потраченного на слово, после него отдыхать
@@ -44,6 +45,17 @@ final class Heat {
 
     /** Температура корпуса, градусов; NaN - неизвестна */
     float degrees() { return degrees; }
+
+    /** Температура корпуса сейчас. Пока модель работает, её и так узнают раз в пару секунд, а без дела система отвечает не чаще раза в несколько секунд */
+    float now() {
+        long now = SystemClock.elapsedRealtime();
+        if (saw == 0 || now - saw > 8000) {
+            saw = now;
+            float t = skin();
+            if (!Float.isNaN(t)) seen = t;
+        }
+        return seen;
+    }
 
     /** Темп снижен, потому что корпус подошёл к пределу */
     boolean held() { return held; }
@@ -69,8 +81,8 @@ final class Heat {
             if (looked == 0 || passed > 60) extra = trend = 0; // долго не работали: успел остыть
             else trend += (1 - Math.exp(-passed / 20)) * ((t - degrees) / passed - trend);
             extra = clamp(extra + 0.012 * Math.min(passed, 5) * (t - limit), 0, MOST - least);
-            degrees = t;
-            looked = now;
+            degrees = seen = t;
+            looked = saw = now;
         }
         double slow = least;
         if (limit == 0) {

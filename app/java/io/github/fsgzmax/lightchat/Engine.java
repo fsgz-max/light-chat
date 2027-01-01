@@ -91,6 +91,9 @@ final class Engine {
 
     private boolean loaded() { return handle != 0 || gemma != null; }
 
+    /** Температура корпуса сейчас, градусов, или NaN */
+    float degrees() { return heat.now(); }
+
     /** Скорость и температура, пока пишется ответ */
     synchronized String numbers() {
         long ms = System.currentTimeMillis() - began;
@@ -354,7 +357,7 @@ final class Engine {
         n.most = context();
         Debug.MemoryInfo m = new Debug.MemoryInfo();
         Debug.getMemoryInfo(m);
-        n.memory = m.getTotalPss() >> 10;
+        n.memory = m.getTotalPss() - (gemma == null ? Integer.parseInt(m.getMemoryStat("summary.graphics")) : 0) >> 10; // у Neutrino-2 память с видеоядром общая, и Android считает её дважды
         return n;
     }
 

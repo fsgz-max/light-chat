@@ -99,6 +99,21 @@ final class Gemma {
 
     /** { чем кончилось, прочитано токенов, написано токенов, мс до первого слова, мс на ответ, мс на чтение }, как у {@link Core#ask} */
     int[] ask(long chat, List<Base.Message> old, Base.Message question, String orders, int think, Taste taste, Core.Sink sink, BooleanSupplier stopped) throws IOException {
+        boolean[] wrote = { false, false }; // ответ, размышления
+        Core.Sink ear = (kind, b) -> {
+            if (kind == Core.THOUGHT) wrote[1] = true; else if (!new String(b, StandardCharsets.UTF_8).isBlank()) wrote[0] = true;
+            sink.put(kind, b);
+        };
+        for (int n = 0; ; n++) {
+            int[] r = ask(chat, old, question, orders, think, taste, n, ear, stopped);
+            if (r[0] != Core.DONE || wrote[0]) return r;
+            forget(); // изредка модель сразу ставит конец ответа, не написав ни слова. Со второго раза обычно отвечает
+            if (n > 0) throw new IOException("Модель ничего не ответила. Спросите ещё раз другими словами");
+            if (wrote[1]) sink.put(Core.THOUGHT, "\n\n".getBytes(StandardCharsets.UTF_8));
+        }
+    }
+
+    private int[] ask(long chat, List<Base.Message> old, Base.Message question, String orders, int think, Taste taste, int again, Core.Sink sink, BooleanSupplier stopped) throws IOException {
         int room = context - Math.min(context / 4, 1024) - orders.length() / LETTERS - size(question); // четверть оставляем ответу
         long last = old.isEmpty() ? 0 : old.get(old.size() - 1).id;
         String set = taste.key() + " " + (think > 0) + " " + orders;
@@ -113,7 +128,7 @@ final class Gemma {
             boolean start = !past.isEmpty() || !orders.isEmpty(); // есть что прочесть до вопроса; пустое начало движок читать отказывается
             try {
                 talk = engine.createConversation(new ConversationConfig(orders.isEmpty() ? null : Contents.Companion.of(orders), past, List.of(),
-                        new SamplerConfig(taste.topK > 0 ? taste.topK : 64, taste.topP, taste.temperature, taste.seed != 0 ? taste.seed : (int) System.nanoTime()),
+                        new SamplerConfig(taste.topK > 0 ? taste.topK : 64, taste.topP, taste.temperature, taste.seed != 0 ? taste.seed + again : (int) System.nanoTime()),
                         false, null, think > 0 ? Map.of("enable_thinking", "true") : Map.of(), null, start));
             } catch (RuntimeException e) {
                 throw new IOException("Модель не смогла прочесть разговор. Попробуйте ещё раз или начните новый. " + e.getMessage());

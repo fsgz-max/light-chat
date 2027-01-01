@@ -11,15 +11,16 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import java.util.Locale;
 
-/** Сводка под шапкой: с какой скоростью написан последний ответ, сколько памяти занимает модель и много ли места осталось разговору */
+/** Сводка под шапкой: с какой скоростью написан последний ответ, сколько памяти занимает модель, тёплый ли телефон и много ли места осталось разговору */
 final class Card extends LinearLayout {
     private static final int WRAP = ViewGroup.LayoutParams.WRAP_CONTENT, FILL = ViewGroup.LayoutParams.MATCH_PARENT;
 
     private final Look look;
-    private final LinearLayout tiles;
+    private final LinearLayout[] rows = new LinearLayout[2]; // по три числа в ряд: больше на узком экране не помещается
     private final TextView note;
     private final View bar;
     private final long total; // памяти в телефоне, байт
+    private final Runnable warm = this::warm;
     private float part;
 
     Card(Context c, Look look) {
@@ -31,12 +32,12 @@ final class Card extends LinearLayout {
         setOrientation(VERTICAL);
         setBackground(look.round(look.surface, 18));
         setPadding(look.dp(14), look.dp(10), look.dp(14), look.dp(11));
-        tiles = new LinearLayout(c);
-        addView(tiles, new LayoutParams(FILL, WRAP));
-        for (int i = 0; i < 4; i++) {
+        for (int i = 0; i < 6; i++) {
+            if (i % 3 == 0) addView(rows[i / 3] = new LinearLayout(c), new LayoutParams(FILL, WRAP));
             TextView t = look.label(15, look.text);
             t.setLineSpacing(look.dp(1), 1);
-            tiles.addView(t, new LayoutParams(0, WRAP, 1));
+            if (i > 2) t.setPadding(0, look.dp(8), 0, 0);
+            rows[i / 3].addView(t, new LayoutParams(0, WRAP, 1));
         }
         bar = new View(c) {
             private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -61,20 +62,40 @@ final class Card extends LinearLayout {
     void show(Base.Message m) {
         boolean some = m != null && m.words > 0 && m.millis > 0;
         Base.Counts n = some ? m.counts : null;
-        tiles.setVisibility(some ? VISIBLE : GONE);
+        rows[0].setVisibility(some ? VISIBLE : GONE);
         bar.setVisibility(n != null && n.most > 0 ? VISIBLE : GONE);
-        if (!some) { note.setText("Сводка появится после первого ответа"); return; }
+        warm();
+        if (!some) {
+            tile(3, null, "");
+            tile(5, null, "");
+            note.setText("Остальное появится после первого ответа");
+            return;
+        }
         tile(0, Rows.speed(m.words, m.millis), "Ответ");
         tile(1, n == null || n.reading <= 0 ? null : Math.round(n.read * 1000f / n.reading) + "\u00a0ток/с", "Чтение");
         tile(2, Rows.seconds(m.first), "До ответа");
         tile(3, n == null || n.memory <= 0 ? null : String.format(Locale.ROOT, "%.1f", n.memory / 1024f).replace('.', ',') + "\u00a0ГБ", "Память" + (n == null ? "" : ", " + Math.round(n.memory * 100f / (total >> 20)) + "%"));
         part = n == null || n.most <= 0 ? 0 : Math.min(1, (float) n.context / n.most);
+        tile(5, n == null || n.most <= 0 ? null : Math.round(part * 100) + "%", "Контекст");
         bar.invalidate();
         note.setText(n == null ? "Ответ из прежней версии: остальное тогда не записывалось" : (n.model.equals(Brain.chosen(getContext()).name) ? "Прочитано " : n.model + ": прочитано ") + n.read + ", написано " + m.words + " · контекст " + n.context + " из " + n.most);
     }
 
+    /** Температура - не об ответе, а на эту минуту: пока сводка на экране, она обновляется сама */
+    private void warm() {
+        removeCallbacks(warm);
+        if (note == null || !isShown() || getWindowVisibility() != VISIBLE) return;
+        float t = Engine.get(getContext()).degrees();
+        tile(4, Float.isNaN(t) ? null : Math.round(t) + "°", "Корпус");
+        postDelayed(warm, 3000);
+    }
+
+    @Override protected void onWindowVisibilityChanged(int v) { super.onWindowVisibilityChanged(v); warm(); }
+
+    @Override protected void onVisibilityChanged(View v, int how) { super.onVisibilityChanged(v, how); warm(); }
+
     private void tile(int i, String value, String name) {
-        TextView t = (TextView) tiles.getChildAt(i);
+        TextView t = (TextView) rows[i / 3].getChildAt(i % 3);
         t.setVisibility(value == null ? GONE : VISIBLE);
         if (value != null) t.setText(look.two(value, name));
     }
