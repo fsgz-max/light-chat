@@ -11,12 +11,13 @@ import java.util.stream.IntStream;
 /** Модель, с которой умеет работать приложение. Выбрана всегда одна, сразу для всех разговоров */
 final class Brain {
     private static final String SITE = "https://huggingface.co/";
-    // Размер, сумма SHA-256 и версия файла - именно те, с которыми проверены движки
+    // Размер, сумма SHA-256 и версия файла - именно те, с которыми проверены движки.
+    // E2B нарочно старее: её файл от 14.12.2026 после калькулятора вместо ответа повторяет вопрос
     static final Brain
             NEUTRINO = new Brain("neutrino", "Neutrino-2", "Fermion Research", "Самая большая: 26,4 млрд параметров. Пишет медленнее, понимает только текст", 0, 0, 0,
                     "model.gguf", 5_230_688_960L, "5fcc2171c2c6ac803b92b3c230434cf41f069fe214894e3435fcc9ada38f795f", "paulccg/Neutrino-2-Trellis", "1a95f514574a8f35dc73376b117d619317fc1b5a/Neutrino-2-Trellis.gguf"),
             E4B = new Brain("e4b", "Gemma 4 E4B", "Google", "Пишет быстрее, понимает фото и звук", 12, 4450, 880,
-                    "gemma-4-E4B-it.litertlm", 3_659_530_240L, "0b2a8980ce155fd97673d8e820b4d29d9c7d99b8fa6806f425d969b145bd52e0", "litert-community/gemma-4-E4B-it-litert-lm", "28299f30ee4d43294517a4ac93abd6163412f07f/gemma-4-E4B-it.litertlm"),
+                    "gemma-4-E4B-it.litertlm", 3_486_040_064L, "5fe10535721076d52470ace26f54952b1648fbbaf5e56f707e5432a74dc5bd1d", "litert-community/gemma-4-E4B-it-litert-lm", "b36a48015f01c40eb6f973fc4dd3b7e67d1f734e/gemma-4-E4B-it.litertlm"),
             E2B = new Brain("e2b", "Gemma 4 E2B", "Google", "Самая лёгкая и быстрая, понимает фото и звук", 8, 2100, 630,
                     "gemma-4-E2B-it.litertlm", 2_588_147_712L, "181938105e0eefd105961417e8da75903eacda102c4fce9ce90f50b97139a63c", "litert-community/gemma-4-E2B-it-litert-lm", "6e5c4f1e395deb959c494953478fa5cec4b8008f/gemma-4-E2B-it.litertlm");
     static final Brain[] ALL = { NEUTRINO, E4B, E2B };
