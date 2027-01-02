@@ -13,7 +13,7 @@ import java.util.Arrays;
 import java.util.Comparator;
 
 /**
- * Сколько сил тратить на ответ. Самый быстрый темп каждой ступени задаёт настройка, а когда корпус подходит к пределу температуры,
+ * Сколько сил тратить на ответ. Пока корпус прохладный - все, потом темп задаёт настройка, а когда корпус подходит к пределу температуры,
  * темп плавно снижается дальше: ровная работа чуть медленнее лучше, чем быстрая до перегрева, после которого телефон сам режет частоты
  */
 final class Heat {
@@ -21,14 +21,13 @@ final class Heat {
     static final int LIMIT = 40;                   // обычный предел, градусов
 
     // Замедление одним числом. 0 - на полную; до CALM видеоядро ещё на полной частоте, но ядра процессора без работы засыпают;
-    // дальше снижается частота видеоядра, а после REST появляются паузы между словами. MOST - около четырёх слов в секунду: ещё медленнее
-    // выигрывает доли градуса, а ждать приходится вдвое дольше
-    private static final double CALM = 0.2, REST = 1.2, MOST = 1.6;
+    // дальше снижается частота видеоядра, а после REST появляются паузы между словами
+    private static final double CALM = 0.2, REST = 1.2;
     private static final double[] LEAST = { 0.93, 0.42, 0 };
 
     private final Context app;
     private final PowerManager power;
-    private double extra, trend;                   // замедление, накопленное за время выше предела; на сколько градусов в секунду теплеет
+    private final Pace pace = new Pace();
     private long looked;                           // когда смотрели в прошлый раз, мс
     private boolean told;                          // система умеет сообщать температуру корпуса
     private volatile float degrees = Float.NaN, seen = Float.NaN; // по какой судит темп; последняя известная
@@ -76,21 +75,17 @@ final class Heat {
         double least = LEAST[mode];
         long now = SystemClock.elapsedRealtime();
         float t = skin();
+        if (Float.isNaN(t) && saw > looked && now - saw < 10000) t = seen; // её только что спрашивали для сводки
         if (!Float.isNaN(t)) {
             double passed = (now - looked) / 1000.0;
-            if (looked == 0 || passed > 60) extra = trend = 0; // долго не работали: успел остыть
-            else trend += (1 - Math.exp(-passed / 20)) * ((t - degrees) / passed - trend);
-            extra = clamp(extra + 0.012 * Math.min(passed, 5) * (t - limit), 0, MOST - least);
+            if (looked == 0 || passed > 60) pace.forget(); // долго не работали: успел остыть
+            pace.warm(t, passed, least, limit);
             degrees = seen = t;
             looked = saw = now;
         }
-        double slow = least;
-        if (limit == 0) {
-            // предела нет, но система уже сбавляет частоты сама: бережём хотя бы процессор, слов выйдет столько же
-            if (power.getCurrentThermalStatus() != PowerManager.THERMAL_STATUS_NONE) slow = Math.max(least, CALM / 2);
-        } else if (looked != 0) {
-            slow = clamp(least + extra + 0.3 * (degrees + 20 * trend - limit + 0.5), least, MOST); // смотрим на 20 секунд вперёд и начинаем чуть заранее
-        }
+        double slow = pace.slow(least, limit);
+        // предела нет, но система уже сбавляет частоты сама: бережём хотя бы процессор, слов выйдет столько же
+        if (limit == 0 && power.getCurrentThermalStatus() != PowerManager.THERMAL_STATUS_NONE) slow = Math.max(least, CALM / 2);
         held = slow > least + 0.05 && limit != 0;
         if (handle == 0 || Core.gpu(handle).isEmpty()) { // Gemma частоту видеоядра менять не даёт. Или всё считает процессор: темпа видеоядра нет, а без самого быстрого ядра ответа не дождаться. Поэтому работают все, но с передышками
             share = reading ? 0 : Math.max(0, slow - LEAST[FAIR]);
@@ -100,9 +95,9 @@ final class Heat {
             return;
         }
         pause = (int) (180 * Math.max(0, slow - REST));
-        int pace = slow <= CALM ? 0 : (int) (480 * Math.exp(Math.min(slow, REST) - CALM));
-        if (reading) Core.effort(handle, mode == COOL || held ? 4 : 0, slow > 0, 0);
-        else Core.effort(handle, slow == 0 ? 0 : pace < 850 ? 4 : 3, slow > 0, pace);
+        int time = slow <= CALM ? 0 : (int) (480 * Math.exp(Math.min(slow, REST) - CALM));
+        if (reading) Core.effort(handle, mode == COOL && slow > 0 || held ? 4 : 0, slow > 0, 0);
+        else Core.effort(handle, slow == 0 ? 0 : time < 850 ? 4 : 3, slow > 0, time);
     }
 
     /** Температура корпуса. Система сообщает её долей от порога сильного нагрева: он наступает при 45 градусах, а доля 0 - на 30 градусов раньше */
@@ -140,6 +135,4 @@ final class Heat {
         for (int i = 0; i < v.length; i++) v[i] = order[i];
         return v;
     }
-
-    private static double clamp(double x, double from, double to) { return Math.max(from, Math.min(to, x)); }
 }
