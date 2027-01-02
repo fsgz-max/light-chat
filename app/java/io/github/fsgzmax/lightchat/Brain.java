@@ -57,7 +57,7 @@ final class Brain {
         for (int i = 0; i < ALL.length; i++) {
             Brain b = ALL[i];
             boolean small = total < b.memory * 900_000_000L; // телефон с 12 ГБ сообщает об 11 с небольшим
-            names[i] = look.two(b.name, b.note + ".\n" + (b.at(a).canRead() ? "Уже на телефоне" : "Скачать: " + Fetch.giga(b.size) + "\u00a0ГБ") + (small ? ". Для телефонов с " + b.memory + "\u00a0ГБ памяти: здесь может не поместиться" : ""));
+            names[i] = look.two(b.name, b.note + ".\n" + (b == Engine.get(a).inside() ? "Сейчас в памяти" : b.at(a).canRead() ? "Уже на телефоне" : "Скачать: " + Fetch.giga(b.size) + "\u00a0ГБ") + (small ? ". Для телефонов с " + b.memory + "\u00a0ГБ памяти: здесь может не поместиться" : ""));
             if (b == chosen(p)) now = i;
         }
         look.choose(a, "Модель", names, now, i -> {

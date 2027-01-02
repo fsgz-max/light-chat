@@ -10,7 +10,6 @@ import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Comparator;
 import java.util.List;
 
 /** Модель в памяти: загрузка, вопросы, выгрузка. Вся работа идёт в одном своём потоке, экран узнаёт о переменах через {@link Watcher} */
@@ -50,6 +49,8 @@ final class Engine {
     // Только для потока движка, кроме handle: по нему экран просит остановиться
     private volatile long handle;                            // Neutrino-2 в нашем движке
     private volatile Gemma gemma;                            // или Gemma в движке Google; загружена самое большее одна
+    private volatile Brain inside;                           // которая из моделей загружена
+    private volatile boolean off;                            // хозяин её выгрузил: сама она вернётся только с вопросом
     private boolean see;                                     // в разговоре есть фото или звук
     private volatile boolean stopped;
     private long inChat = NONE, inLast, inBefore = -1;       // какой разговор модель помнит (0 - новый), до какого сообщения и до какого может отступить
@@ -90,6 +91,9 @@ final class Engine {
 
     private boolean loaded() { return handle != 0 || gemma != null; }
 
+    /** Какая модель сейчас в памяти, или null */
+    Brain inside() { return loaded() ? inside : null; }
+
     /** Температура корпуса сейчас, градусов, или NaN */
     float degrees() { return heat.now(); }
 
@@ -115,7 +119,7 @@ final class Engine {
         synchronized (this) { screens++; }
         Keeper.say(app);
         work.removeCallbacks(sleep);
-        work.post(() -> { try { if (ready()) open(); } catch (Exception e) { miss(e); } }); // а модели может ещё не быть: её предложит скачать начальный экран
+        work.post(() -> { try { if (!off && ready()) open(); } catch (Exception e) { miss(e); } }); // а модели может ещё не быть: её предложит скачать начальный экран
     }
 
     /** Вопрос набирают: модель тем временем читает его начало, и после отправки ответ пойдёт почти сразу */
@@ -145,6 +149,19 @@ final class Engine {
         work.postDelayed(sleep, IDLE_MS);
     }
 
+    /** Вернуть память телефону сейчас, не дожидаясь сворачивания */
+    void unload() {
+        off = true;
+        work.post(() -> { if (!busy()) close(); });
+    }
+
+    /** Приложение закрыли, а не свернули: ответ прервать, написанное сохранить, модель выгрузить сразу */
+    void quit() {
+        if (busy()) stop();
+        off = false;
+        work.post(() -> { if (!shown()) close(); });
+    }
+
     static final int AGENT = -1; // вместо глубины размышлений: разговор, в котором модель действует на телефоне. Сколько думать, она решает сама
 
     /** Ответить на последнее сообщение разговора. wiki - модель может искать в Википедии */
@@ -155,7 +172,7 @@ final class Engine {
             chat = id;
             percent = 0;
             error = null;
-            stopped = false;
+            stopped = off = false;
             agent.begin();
             reply = new Base.Message();
         }
@@ -183,7 +200,7 @@ final class Engine {
 
     /** Появился файл модели, или выбрали другую */
     void arrived() {
-        synchronized (this) { error = null; }
+        synchronized (this) { error = null; off = false; }
         work.post(this::reload);
     }
 
@@ -200,11 +217,7 @@ final class Engine {
     int context() { return Brain.chosen(prefs).context(app); }
 
     /** Сколько места занимают сохранённые состояния разговоров */
-    long saved() {
-        long n = 0;
-        for (File f : files()) n += f.length();
-        return n;
-    }
+    long saved() { return Arrays.stream(files()).mapToLong(File::length).sum(); }
 
     /** Удалить все разговоры */
     void clear() {
@@ -292,7 +305,7 @@ final class Engine {
         if (handle != 0 || gemma != null && (gemma.sees || !see)) return;
         close(); // Gemma загружена без той части, которая видит и слышит: она занимает ещё гигабайт и нужна редко
         set(LOADING);
-        Brain b = Brain.chosen(prefs);
+        Brain b = inside = Brain.chosen(prefs);
         if (b.gemma()) {
             with = needs();
             Gemma g = Gemma.open(app, b.at(app), context(), prefs.getBoolean("gpu", true), see);
@@ -300,7 +313,7 @@ final class Engine {
             set(READY);
             return;
         }
-        trim(cache.listFiles((d, n) -> n.startsWith("start-")), KEEP_BYTES / 6); // начало разговора своё у каждых указаний и глубины размышлений
+        Core.trim(cache.listFiles((d, n) -> n.startsWith("start-")), KEEP_BYTES / 6); // начало разговора своё у каждых указаний и глубины размышлений
         int mb = Core.megabytes(app, prefs.getInt("memory", 0), context());
         with = needs();
         handle = Core.open(b.at(app).getPath(), cache.getPath(), context(), mb, Heat.cores(), prefs.getBoolean("gpu", true));
@@ -338,7 +351,7 @@ final class Engine {
         dirty = false;
         for (File f : files()) if (f.getName().startsWith(inChat + "-")) f.delete();
         Core.save(handle, file(inChat, inLast, inWiki).getPath());
-        trim(files(), Math.max(KEEP_BYTES, 2 * ((100L << 20) + (long) context() * Core.WORD_BYTES))); // хотя бы два самых длинных разговора
+        Core.trim(files(), Math.max(KEEP_BYTES, 2 * ((100L << 20) + (long) context() * Core.WORD_BYTES))); // хотя бы два самых длинных разговора
     }
 
     /** Передать движку настройки модели: выбор слов - под задачу, остальное общее */
@@ -360,25 +373,13 @@ final class Engine {
 
     private float real(Preset p, Knob k) { return k.real(p.value(k, prefs)); }
 
-    /** Оставить самые новые из файлов, сколько поместится */
-    private static void trim(File[] all, long bytes) {
-        if (all == null) return;
-        Arrays.sort(all, Comparator.comparingLong(f -> -f.lastModified()));
-        for (File f : all) if ((bytes -= f.length()) < 0) f.delete();
-    }
-
     /** Всё, что модель узнаёт в начале разговора: что ей доступно и чего хочет хозяин */
     private String orders(int think, boolean wiki, boolean count) {
-        return ((think == AGENT ? Phone.ORDERS + "\n" : "") + (wiki ? Wiki.orders(app) + "\n" : "") + (count && think != AGENT ? Phone.SUMS + "\n" : "") + instructions(prefs)).trim();
+        return ((think == AGENT ? Phone.ORDERS + "\n" : "") + (wiki ? Wiki.orders(app) + "\n" : "") + (count && think != AGENT ? Phone.SUMS + "\n" : "") + Tuning.instructions(prefs)).trim();
     }
 
     /** count - дать и калькулятор. Neutrino-2 с инструментами в разговоре отвечает дольше, поэтому ей выражения из вопроса решает сам телефон: {@link Calc#solved} */
     private String tools(int think, boolean wiki, boolean count) { return Phone.tools(think == AGENT, wiki, count, gemma != null); }
-
-    /** Указания хозяина, с которых начинается каждый разговор */
-    static String instructions(SharedPreferences p) {
-        return ((p.getBoolean("brief", false) ? "Отвечай кратко: самое важное, в нескольких предложениях.\n" : "") + p.getString("system", "")).trim();
-    }
 
     /** Модель должна помнить разговор ровно до сообщения last (0 - пустой разговор) */
     private void recall(long id, long last, List<Base.Message> old, int think, boolean wiki) throws Exception {
@@ -404,9 +405,6 @@ final class Engine {
     }
 
     private static byte[] now(int think, boolean wiki) { return think == AGENT || wiki ? bytes(Phone.now()) : null; }
-
-    /** Чем ограничить модель, которая уже искала столько раз: имя поиска - сразу искать или отвечать, пустое - только отвечать, null - пусть решает сама */
-    private static byte[] tool(int think, boolean wiki, int found) { return think == AGENT || !wiki || think > 0 && found < 2 * Wiki.ROUNDS ? null : bytes(think == 0 && found < Wiki.ROUNDS ? Wiki.FIND : ""); }
 
     private void answer(long id, int think, boolean wiki) {
         Base.Message out;
@@ -462,7 +460,7 @@ final class Engine {
                     base.put(id, out);
                 }
             };
-            int[] r = stopped ? new int[] { Core.STOPPED, 0, 0, 0, 0 } : gemma != null ? gemma.ask(id, all, question, (wiki ? Phone.day() + "\n" : "") + orders(think, wiki, count), tools(think, wiki, count), act ? Phone.week() + "\n\n" : "", deep, taste, sink, () -> stopped) : Core.ask(handle, bytes(question.full(false) + (act ? "" : Calc.solved(question.text))), Math.max(think, 0), now(think, wiki), tool(think, wiki, 0), sink);
+            int[] r = stopped ? new int[] { Core.STOPPED, 0, 0, 0, 0 } : gemma != null ? gemma.ask(id, all, question, (wiki ? Phone.day() + "\n" : "") + orders(think, wiki, count), tools(think, wiki, count), act ? Phone.week() + "\n\n" : "", deep, taste, sink, () -> stopped) : Core.ask(handle, bytes(question.full(false) + (act ? "" : Calc.solved(question.text))), Math.max(think, 0), now(think, wiki), Wiki.limit(think, wiki, 0), sink);
             for (int n = 0; calls.length() > 0 && r[0] == Core.DONE; n++) {
                 String now = calls.toString();
                 paused = System.currentTimeMillis();
@@ -471,7 +469,7 @@ final class Engine {
                 if (gemma == null) for (Base.Step s : did) Core.result(handle, bytes(s.name), bytes(s.result));
                 if (stopped || n == Agent.ROUNDS) { r[0] = stopped ? Core.STOPPED : Core.LOOP; if (gemma != null) gemma.forget(); break; }
                 synchronized (this) { state = READING; percent = 0; for (StringBuilder b : List.of(thought, text)) if (b.length() > 0) b.append("\n\n"); }
-                int[] next = gemma != null ? gemma.more(did, deep, taste, sink, () -> stopped) : Core.ask(handle, null, Math.max(think, 0), now(think, wiki), tool(think, wiki, n + 1), sink);
+                int[] next = gemma != null ? gemma.more(did, deep, taste, sink, () -> stopped) : Core.ask(handle, null, Math.max(think, 0), now(think, wiki), Wiki.limit(think, wiki, n + 1), sink);
                 r[0] = next[0]; r[2] += next[2]; r[4] += next[4];
             }
             out.end = r[0]; out.words = r[2]; out.first = r[3]; out.millis = r[4];

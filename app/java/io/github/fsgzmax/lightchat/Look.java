@@ -27,7 +27,7 @@ import java.util.function.IntConsumer;
 
 /** Цвета, размеры и заготовки частей экрана */
 final class Look {
-    final int back, surface, line, text, dim, gold, onGold, link, code;
+    final int back, surface, line, text, dim, gold, onGold, link, code, good;
     private final Context c;
     private final float density, scale; // scale - размер текста из настроек
 
@@ -37,7 +37,7 @@ final class Look {
         scale = Engine.prefs(c).getInt("size", 100) / 100f;
         back = c.getColor(R.color.back); surface = c.getColor(R.color.surface); line = c.getColor(R.color.line);
         text = c.getColor(R.color.text); dim = c.getColor(R.color.dim); code = c.getColor(R.color.code);
-        gold = c.getColor(R.color.gold); onGold = c.getColor(R.color.on_gold); link = c.getColor(R.color.link);
+        gold = c.getColor(R.color.gold); onGold = c.getColor(R.color.on_gold); link = c.getColor(R.color.link); good = c.getColor(R.color.good);
     }
 
     int dp(float v) { return Math.round(v * density); }

@@ -50,6 +50,9 @@ public final class Keeper extends Service {
         return START_NOT_STICKY;
     }
 
+    /** Приложение смахнули из недавних, пока писался ответ */
+    @Override public void onTaskRemoved(Intent i) { Engine.get(this).quit(); }
+
     @Override public void onDestroy() { if (live == this) live = null; }
 
     @Override public IBinder onBind(Intent i) { return null; }

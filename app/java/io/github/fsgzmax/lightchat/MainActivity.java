@@ -106,6 +106,7 @@ public final class MainActivity extends Activity implements Engine.Watcher, Rows
     @Override protected void onDestroy() {
         super.onDestroy();
         voice.close();
+        if (isFinishing()) engine.quit();
     }
 
     @Override protected void onActivityResult(int code, int result, Intent data) { plus.result(code, result, data); }
@@ -362,6 +363,7 @@ public final class MainActivity extends Activity implements Engine.Watcher, Rows
         boolean ended = wasBusy && !busy && chat != 0;
         if (ended) { messages = base.messages(chat); live = Collections.emptyList(); }
         wasBusy = busy;
+        title.state();
         refresh();
         Base.Message last = messages.isEmpty() ? null : messages.get(messages.size() - 1);
         if (ended && last != null && !last.user && last.end != Core.STOPPED && !last.text.isEmpty() && Engine.prefs(this).getBoolean("aloud", false)) voice.read(last.id, last.text);

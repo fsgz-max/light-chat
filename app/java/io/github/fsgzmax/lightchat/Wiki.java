@@ -105,6 +105,11 @@ final class Wiki {
                 + "\"Что искать: название предмета и что о нём нужно узнать, коротко. Например: Волга длина\",\"type\":\"string\"}},\"required\":[\"query\"],\"type\":\"object\"},\"type\":\"function\"}";
     }
 
+    /** Чем ограничить Neutrino-2, которая уже искала столько раз: имя поиска - сразу искать или отвечать, пустое - только отвечать, null - пусть решает сама */
+    static byte[] limit(int think, boolean wiki, int found) {
+        return think == Engine.AGENT || !wiki || think > 0 && found < 2 * ROUNDS ? null : (think == 0 && found < ROUNDS ? FIND : "").getBytes(StandardCharsets.UTF_8);
+    }
+
     static String orders(Context c) {
         boolean ru = false, en = false;
         for (Wiki w : all(c)) { ru |= w.russian(); en |= w.english(); }

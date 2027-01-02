@@ -3,7 +3,10 @@ package io.github.fsgzmax.lightchat;
 import android.app.ActivityManager;
 import android.content.Context;
 import android.os.Debug;
+import java.io.File;
 import java.io.IOException;
+import java.util.Arrays;
+import java.util.Comparator;
 
 /** Движок на C++ (engine/jni.cpp). Всё, кроме stop и effort, вызывается из потока {@link Engine} */
 final class Core {
@@ -71,4 +74,11 @@ final class Core {
     }
 
     private Core() {}
+
+    /** Оставить самые новые из файлов, сколько поместится */
+    static void trim(File[] all, long bytes) {
+        if (all == null) return;
+        Arrays.sort(all, Comparator.comparingLong(f -> -f.lastModified()));
+        for (File f : all) if ((bytes -= f.length()) < 0) f.delete();
+    }
 }

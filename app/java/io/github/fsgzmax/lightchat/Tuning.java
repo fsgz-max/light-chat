@@ -44,4 +44,9 @@ public final class Tuning extends Page {
         for (Brain b : Brain.ALL) e.remove(b.contextKey());
         e.remove("preset").remove("window").remove("endless").remove("most").remove("seed").apply();
     }
+
+    /** Указания хозяина, с которых начинается каждый разговор */
+    static String instructions(SharedPreferences p) {
+        return ((p.getBoolean("brief", false) ? "Отвечай кратко: самое важное, в нескольких предложениях.\n" : "") + p.getString("system", "")).trim();
+    }
 }
