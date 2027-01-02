@@ -21,7 +21,6 @@ import com.google.ai.edge.litertlm.SpeculativeDecodingConfig;
 import com.google.ai.edge.litertlm.SpeculativeDecodingMode;
 import com.google.ai.edge.litertlm.ThinkingConfig;
 import com.google.ai.edge.litertlm.ToolCall;
-import com.google.ai.edge.litertlm.ToolChoice;
 import com.google.ai.edge.litertlm.ToolKt;
 import com.google.ai.edge.litertlm.ToolProvider;
 import java.io.File;
@@ -129,7 +128,7 @@ final class Gemma {
     }
 
     private int[] ask(long chat, List<Base.Message> old, Base.Message question, String orders, String tools, String now, int think, Taste taste, int again, Core.Sink sink, BooleanSupplier stopped) throws IOException {
-        int room = context - Math.min(context / 4, 1024) - (tools == null ? 0 : FOUND + tools.length() / LETTERS) - orders.length() / LETTERS - size(question); // четверть оставляем ответу
+        int room = context - Math.min(context / 4, 1024) - (tools == null ? 0 : (tools.contains(Wiki.FIND) || tools.contains("read_note") ? FOUND : 0) + tools.length() / LETTERS) - orders.length() / LETTERS - size(question); // четверть оставляем ответу
         long last = old.isEmpty() ? 0 : old.get(old.size() - 1).id;
         String set = taste.key() + " " + (think > 0) + " " + orders;
         boolean same = talk != null && inChat == chat && inLast == last && inSet.equals(set);
@@ -154,11 +153,11 @@ final class Gemma {
             inChat = chat;
             inSet = set;
         }
-        return write(Message.Companion.user(contents(question, now)), null, think, taste, sink, stopped);
+        return write(Message.Companion.user(contents(question, now)), think, taste, sink, stopped);
     }
 
-    /** Продолжить ответ: модель просила поискать или что-то сделать, вот что вышло. last - больше ни о чём не просить, только отвечать */
-    int[] more(List<Base.Step> did, boolean last, int think, Taste taste, Core.Sink sink, BooleanSupplier stopped) throws IOException {
+    /** Продолжить ответ: модель просила поискать, посчитать или что-то сделать, вот что вышло */
+    int[] more(List<Base.Step> did, int think, Taste taste, Core.Sink sink, BooleanSupplier stopped) throws IOException {
         if (did.stream().allMatch(x -> x.state == Base.Step.REFUSED)) { // иначе она, бывает, пишет «Поставлю» и после отказа
             forget();
             sink.put(Core.ANSWER, "Хорошо, не буду.".getBytes(StandardCharsets.UTF_8));
@@ -166,15 +165,23 @@ final class Gemma {
         }
         boolean[] wrote = { false };
         failed = did.stream().anyMatch(x -> x.state == Base.Step.FAILED) ? failed + 1 : 0;
-        int[] r = write(reply(did), last || failed > 1 ? ToolChoice.None.INSTANCE : null, think, taste, (kind, b) -> { wrote[0] |= kind != Core.THOUGHT && !new String(b, StandardCharsets.UTF_8).isBlank(); sink.put(kind, b); }, stopped);
+        Base.Step end = did.get(did.size() - 1);
+        if (failed > 2) { // запретить ей инструменты библиотека не может, остаётся закончить за неё
+            forget();
+            String no = end.name.equals(Wiki.FIND) ? "Ответа в Википедии не нашлось." : end.name.equals(Phone.COUNT) ? "Посчитать не получилось. Спросите другими словами." : "Не получилось. " + end.result.replace("Ошибка: ", "") + ".";
+            sink.put(Core.ANSWER, no.getBytes(StandardCharsets.UTF_8));
+            return new int[] { Core.DONE, 0, 0, 0, 0, 0 };
+        }
+        int[] r = write(reply(did), think, taste, (kind, b) -> { wrote[0] |= kind != Core.THOUGHT && !new String(b, StandardCharsets.UTF_8).isBlank(); sink.put(kind, b); }, stopped);
         if (r[0] != Core.DONE || wrote[0]) return r;
-        if (did.stream().allMatch(Base.Step::found)) { forget(); throw new IOException(SILENT); }
-        String s = did.stream().allMatch(x -> x.state == Base.Step.DONE) ? "Готово." : "Сделано не всё."; // сделав дело, модель часто заканчивает молча
+        boolean sum = end.name.equals(Phone.COUNT) && end.state == Base.Step.DONE;
+        if (!sum && did.stream().allMatch(Base.Step::aside)) { forget(); throw new IOException(SILENT); }
+        String s = sum ? end.detail + " " + end.result : did.stream().allMatch(x -> x.state == Base.Step.DONE) ? "Готово." : "Сделано не всё."; // сделав дело, модель часто заканчивает молча
         sink.put(Core.ANSWER, s.getBytes(StandardCharsets.UTF_8));
         return r;
     }
 
-    private int[] write(Message what, ToolChoice choice, int think, Taste taste, Core.Sink sink, BooleanSupplier stopped) throws IOException {
+    private int[] write(Message what, int think, Taste taste, Core.Sink sink, BooleanSupplier stopped) throws IOException {
         inLast = -1; // пока ответ не записан, продолжать отсюда нельзя
         CountDownLatch end = new CountDownLatch(1);
         long from = SystemClock.elapsedRealtime();
@@ -199,7 +206,7 @@ final class Gemma {
             @Override public void onDone() { end.countDown(); }
             @Override public void onError(Throwable e) { if (!stopped.getAsBoolean()) bad[0] = e; end.countDown(); }
         }, Map.of(), mild ? null : new RepetitionPenaltyConfig(taste.repeat, taste.presence, taste.frequency, taste.window == 0 ? null : taste.window), null, null, taste.most > 0 ? taste.most : null,
-                think > 0 ? new ThinkingConfig(true, budget(think)) : null, null, choice);
+                think > 0 ? new ThinkingConfig(true, budget(think)) : null);
         if (stopped.getAsBoolean()) stop(); // остановили за миг до начала: тогда прерывать было ещё нечего
         boolean waited = false;
         while (!waited) try { end.await(); waited = true; } catch (InterruptedException e) { stop(); }

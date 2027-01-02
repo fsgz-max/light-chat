@@ -177,7 +177,7 @@ final class Engine {
     void settle() {
         work.post(() -> {
             if (loaded() && !with.equals(needs())) reload();
-            if (inChat == 0 && !inOrders.equals(orders(inThink, inWiki))) inChat = NONE;
+            if (inChat == 0 && !inOrders.equals(orders(inThink, inWiki, false))) inChat = NONE;
         });
     }
 
@@ -368,14 +368,12 @@ final class Engine {
     }
 
     /** Всё, что модель узнаёт в начале разговора: что ей доступно и чего хочет хозяин */
-    private String orders(int think, boolean wiki) {
-        return ((think == AGENT ? Phone.ORDERS + "\n" : "") + (wiki ? Wiki.orders(app) + "\n" : "") + instructions(prefs)).trim();
+    private String orders(int think, boolean wiki, boolean count) {
+        return ((think == AGENT ? Phone.ORDERS + "\n" : "") + (wiki ? Wiki.orders(app) + "\n" : "") + (count && think != AGENT ? Phone.SUMS + "\n" : "") + instructions(prefs)).trim();
     }
 
-    private String tools(int think, boolean wiki) {
-        String all = think != AGENT ? "[]" : gemma != null ? Phone.EASY : Phone.TOOLS;
-        return wiki ? all.substring(0, all.length() - 1) + (think == AGENT ? "," : "") + Wiki.tool() + "]" : all;
-    }
+    /** count - дать и калькулятор. Neutrino-2 с инструментами в разговоре отвечает дольше, поэтому ей выражения из вопроса решает сам телефон: {@link Calc#solved} */
+    private String tools(int think, boolean wiki, boolean count) { return Phone.tools(think == AGENT, wiki, count, gemma != null); }
 
     /** Указания хозяина, с которых начинается каждый разговор */
     static String instructions(SharedPreferences p) {
@@ -396,12 +394,12 @@ final class Engine {
         dirty = false;
         if (last != 0 && Core.load(handle, file(id, last, wiki).getPath())) return;
         inThink = think;
-        inOrders = orders(think, wiki);
-        boolean tools = think == AGENT || wiki;
-        Core.start(handle, bytes(inOrders), Math.max(think, 0), tools ? bytes(tools(think, wiki)) : null);
+        inOrders = orders(think, wiki, false);
+        String tools = tools(think, wiki, false);
+        Core.start(handle, bytes(inOrders), Math.max(think, 0), tools != null ? bytes(tools) : null);
         for (Base.Message m : old) {
             Core.add(handle, m.user, bytes(m.full(false)));
-            if (tools) for (Base.Step s : m.steps) Core.step(handle, bytes(s.name), bytes(s.args), bytes(s.result));
+            if (tools != null) for (Base.Step s : m.steps) Core.step(handle, bytes(s.name), bytes(s.args), bytes(s.result));
         }
     }
 
@@ -430,6 +428,7 @@ final class Engine {
             for (Base.Message m : all) if (m.user) questions.add(m.text);
             questions.add(question.text);
             boolean act = think == AGENT;
+            boolean count = Phone.sums(question) || all.stream().anyMatch(Phone::sums); // однажды понадобившись, калькулятор остаётся до конца разговора
             int deep = act ? Brain.chosen(prefs).care : think; // для Gemma
             Preset preset = act ? Preset.AGENT : Preset.of(prefs, questions);
             if (gemma == null) tune(preset);
@@ -463,16 +462,16 @@ final class Engine {
                     base.put(id, out);
                 }
             };
-            int[] r = stopped ? new int[] { Core.STOPPED, 0, 0, 0, 0 } : gemma != null ? gemma.ask(id, all, question, (wiki ? Phone.day() + "\n" : "") + orders(think, wiki), act || wiki ? tools(think, wiki) : null, act ? Phone.week() + "\n\n" : "", deep, taste, sink, () -> stopped) : Core.ask(handle, bytes(question.full(false)), Math.max(think, 0), now(think, wiki), tool(think, wiki, 0), sink);
+            int[] r = stopped ? new int[] { Core.STOPPED, 0, 0, 0, 0 } : gemma != null ? gemma.ask(id, all, question, (wiki ? Phone.day() + "\n" : "") + orders(think, wiki, count), tools(think, wiki, count), act ? Phone.week() + "\n\n" : "", deep, taste, sink, () -> stopped) : Core.ask(handle, bytes(question.full(false) + (act ? "" : Calc.solved(question.text))), Math.max(think, 0), now(think, wiki), tool(think, wiki, 0), sink);
             for (int n = 0; calls.length() > 0 && r[0] == Core.DONE; n++) {
                 String now = calls.toString();
                 paused = System.currentTimeMillis();
                 calls.setLength(0);
-                List<Base.Step> did = agent.act(question, now, act, x -> { synchronized (this) { if (!out.steps.contains(x)) out.steps.add(x); } tell(); });
+                List<Base.Step> did = agent.act(question, now, act, act || gemma == null ? Agent.ROUNDS : Wiki.ROUNDS, x -> { synchronized (this) { if (!out.steps.contains(x)) out.steps.add(x); } tell(); });
                 if (gemma == null) for (Base.Step s : did) Core.result(handle, bytes(s.name), bytes(s.result));
                 if (stopped || n == Agent.ROUNDS) { r[0] = stopped ? Core.STOPPED : Core.LOOP; if (gemma != null) gemma.forget(); break; }
                 synchronized (this) { state = READING; percent = 0; for (StringBuilder b : List.of(thought, text)) if (b.length() > 0) b.append("\n\n"); }
-                int[] next = gemma != null ? gemma.more(did, n + 1 >= (act ? Agent.ROUNDS : Wiki.ROUNDS), deep, taste, sink, () -> stopped) : Core.ask(handle, null, Math.max(think, 0), now(think, wiki), tool(think, wiki, n + 1), sink);
+                int[] next = gemma != null ? gemma.more(did, deep, taste, sink, () -> stopped) : Core.ask(handle, null, Math.max(think, 0), now(think, wiki), tool(think, wiki, n + 1), sink);
                 r[0] = next[0]; r[2] += next[2]; r[4] += next[4];
             }
             out.end = r[0]; out.words = r[2]; out.first = r[3]; out.millis = r[4];

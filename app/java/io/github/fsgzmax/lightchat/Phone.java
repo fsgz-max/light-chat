@@ -17,6 +17,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -58,6 +59,35 @@ final class Phone {
     static final String EASY = TOOLS.substring(0, TOOLS.length() - 1) + "," + tool("set_alarm_in", "Напомнить или разбудить через столько-то минут от нынешнего времени, когда хозяин говорит «через …». Для «за час до …» не годится: там нужен set_alarm",
             "\"minutes\":{\"description\":\"Через сколько минут\",\"type\":\"number\"},\"title\":" + word("О чём напомнить, если хозяин сказал"), "\"minutes\"") + "]";
 
+    /** Калькулятор: складывать и умножать в уме модели умеют плохо. «Агенту» хватает описания: от указания «считай только им» Gemma ставила будильник «за сорок минут до встречи» неверно */
+    static final String COUNT = "calculate";
+    private static final String COUNTS = tool(COUNT, "Посчитать. Возвращает точный результат",
+            "\"expression\":" + word("Выражение из чисел, например (1200 + 350.5) * 3 или 2400 * 15%"), "\"expression\"");
+
+    /** Что доступно модели: act - действия на телефоне, wiki - поиск, count - калькулятор, easy - список для Gemma. null - ничего */
+    static String tools(boolean act, boolean wiki, boolean count, boolean easy) {
+        List<String> all = new ArrayList<>();
+        String acts = easy ? EASY : TOOLS;
+        if (act) all.add(acts.substring(1, acts.length() - 1));
+        if (act || count) all.add(COUNTS);
+        if (wiki) all.add(Wiki.tool());
+        return all.isEmpty() ? null : "[" + String.join(",", all) + "]";
+    }
+
+    /** Указание для разговора, в котором действий нет, а калькулятор есть */
+    static final String SUMS = "Складывай, умножай, дели и находи проценты инструментом " + COUNT + ", а не в уме. Он понимает только числа и знаки. Отвечай на языке вопроса.";
+
+    private static final Pattern NUMBER = Pattern.compile("\\d+([.,\\s\\u00a0\\u202f]\\d+)*"), HOW = Pattern.compile("сколько|how m", Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE),
+            SUM = Pattern.compile("\\d\\s?%|посчита|подсчита|вычисл|слож|вычт|вычест|умнож|раздел|подел|(плюс|минус)(?!ы|ов|ам)|процент|сумм|корень|calculat|multipl|divide|percent|\\bplus|\\bminus|\\bsum", Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
+
+    /** Есть ли в вопросе что считать. Если нет, о калькуляторе модели лучше не знать: маленькая зовёт его и на вопрос о Луне, а здороваясь, предлагает помочь с расчётами */
+    static boolean sums(Base.Message m) {
+        if (!m.user) return false;
+        int n = 0;
+        for (Matcher x = NUMBER.matcher(m.text); n < 2 && x.find(); ) n++;
+        return n > 1 || SUM.matcher(m.text).find() || (n > 0 || !m.files.isEmpty()) && HOW.matcher(m.text).find();
+    }
+
     private static String word(String about) { return "{\"description\":\"" + about + "\",\"type\":\"string\"}"; }
 
     private static String tool(String name, String about, String fields, String must) {
@@ -89,6 +119,7 @@ final class Phone {
             case "write_note": return "Записать заметку";
             case "read_note": return "Прочитать заметку";
             case Wiki.FIND: return "Поиск в Википедии";
+            case COUNT: return "Посчитать";
             default: return "Непонятное действие";
         }
     }
@@ -180,6 +211,13 @@ final class Phone {
             case Wiki.FIND: {
                 String what = need(a, "query");
                 return new Act(title(name), what, true, false, x -> Wiki.find(x, what));
+            }
+            case COUNT: {
+                String what = need(a, "expression");
+                try {
+                    String got = Calc.count(what);
+                    return new Act(title(name), what.replace("**", "^").replaceAll("\\s*\\*\\s*", " × ").replaceAll("\\s*/\\s*", " ÷ ").replaceAll("(?<=[\\d)%])\\s*\\+\\s*(?=[\\d(])", " + ").replaceAll("(?<=[\\d)%])\\s*-\\s*(?=[\\d(])", " − "), true, false, x -> got);
+                } catch (Calc.Wrong e) { throw new Refusal(e.getMessage()); }
             }
             default: throw new Refusal("Инструмента «" + name + "» нет");
         }

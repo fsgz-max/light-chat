@@ -56,18 +56,22 @@ final class Base extends SQLiteOpenHelper {
         int state;
         String name = "", args = "", title = "", detail = "", result = ""; // вызов, как его написала модель; что показали хозяину; что ответили модели
 
-        /** Это поиск в Википедии: на телефоне он ничего не меняет и в журнал не попадает */
-        boolean found() { return name.equals(Wiki.FIND); }
+        /** Это поиск в Википедии или счёт: на телефоне он ничего не меняет и в журнал не попадает */
+        boolean aside() { return aside(name); }
+        static boolean aside(String name) { return name.equals(Wiki.FIND) || name.equals(Phone.COUNT); }
 
         /** Это действие что-то меняет: прочесть заметку или поискать - не в счёт */
-        boolean acts() { return !found() && !name.equals("read_note") && !name.equals("list_notes"); }
+        boolean acts() { return !aside() && !name.equals("read_note") && !name.equals("list_notes"); }
+
+        /** Неудачная попытка, о которой хозяину знать незачем: выражение записано неверно или искать уже хватит. Модель ответит и без неё */
+        boolean idle() { return state == FAILED && (name.equals(Phone.COUNT) || result.endsWith(Agent.ENOUGH)); }
 
         /** Чем кончилось, для хозяина */
         String end() {
             if (state == WAITS) return "";
             if (state == AGREED) return "Разрешено";
-            if (state == REFUSED) return found() ? "Остановлено" : "Не разрешено"; // на поиск разрешения не спрашивают, его только останавливают
-            if (state == DONE && found()) return Wiki.sources(result);
+            if (state == REFUSED) return aside() ? "Остановлено" : "Не разрешено"; // на поиск разрешения не спрашивают, его только останавливают
+            if (state == DONE && name.equals(Wiki.FIND)) return Wiki.sources(result);
             return result.length() <= 160 && result.indexOf('\n') < 0 ? result : state == DONE ? "Сделано" : "Не получилось";
         }
     }
@@ -151,10 +155,10 @@ final class Base extends SQLiteOpenHelper {
         getWritableDatabase().delete("chats", "id=" + chat, null);
     }
 
-    /** Поиски исчезают вместе со своими вопросами: в журнале их нет */
-    private void unfind(String messages) { getWritableDatabase().delete("steps", FINDS + " AND question IN (SELECT id FROM messages WHERE " + messages + ")", null); }
+    /** Поиски и счёт исчезают вместе со своими вопросами: в журнале их нет */
+    private void unfind(String messages) { getWritableDatabase().delete("steps", ASIDE + " AND question IN (SELECT id FROM messages WHERE " + messages + ")", null); }
 
-    private static final String FINDS = "name='" + Wiki.FIND + "'";
+    private static final String ASIDE = "name IN ('" + Wiki.FIND + "','" + Phone.COUNT + "')";
 
     List<Message> messages(long chat) {
         List<Message> list = new ArrayList<>();
@@ -223,9 +227,9 @@ final class Base extends SQLiteOpenHelper {
     }
 
     /** Последние действия, от новых к старым */
-    List<Step> journal(int most) { return steps("WHERE NOT " + FINDS + " ORDER BY id DESC LIMIT " + most); }
+    List<Step> journal(int most) { return steps("WHERE NOT " + ASIDE + " ORDER BY id DESC LIMIT " + most); }
 
-    void clearJournal() { getWritableDatabase().delete("steps", "NOT " + FINDS, null); }
+    void clearJournal() { getWritableDatabase().delete("steps", "NOT " + ASIDE, null); }
 
     /** Записать действие: у нового id = 0 */
     void put(long question, Step s) {

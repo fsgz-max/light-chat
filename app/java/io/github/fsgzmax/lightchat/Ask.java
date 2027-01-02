@@ -98,7 +98,7 @@ final class Ask extends LinearLayout {
         LinearLayout chips = new LinearLayout(a);
         think = chip(chips);
         think.setText("Думать");
-        think.setOnClickListener(v -> { prefs.edit().putBoolean("think", !thinks()).apply(); actions.typed(); });
+        think.setOnClickListener(v -> { prefs.edit().putBoolean(Brain.chosen(prefs).thinkKey(), !thinks()).apply(); actions.typed(); });
         wiki = chip(chips);
         wiki.setText("Вики");
         wiki.setOnClickListener(v -> actions.wiki());
@@ -204,7 +204,7 @@ final class Ask extends LinearLayout {
     private String hint() { return listens ? "Слушаю…" : agent ? "Что сделать на телефоне?" : "Спросите что-нибудь"; }
     private boolean writes;
 
-    private boolean thinks() { return prefs.getBoolean("think", false); }
+    private boolean thinks() { return prefs.getBoolean(Brain.chosen(prefs).thinkKey(), false); }
 
     /** Сколько размышлять: 0 - отвечать сразу */
     int depth() { return agent ? Engine.AGENT : thinks() ? prefs.getInt("depth", 45) : 0; }

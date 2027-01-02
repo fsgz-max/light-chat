@@ -416,7 +416,7 @@ public final class MainActivity extends Activity implements Engine.Watcher, Rows
         List<Row> r = new ArrayList<>();
         if (m.user) {
             r.add(new Row(Row.QUESTION, m.text, m.text));
-            for (Base.Step x : m.steps) r.add(step(x, m));
+            for (Base.Step x : m.steps) if (!x.idle()) r.add(step(x, m));
         } else {
             if (!m.thought.isEmpty()) {
                 boolean open = isLive ? openedLive != null ? openedLive : m.text.isEmpty() && !agent : opened.contains(m.id);
@@ -440,7 +440,7 @@ public final class MainActivity extends Activity implements Engine.Watcher, Rows
         int i = messages.indexOf(m);
         if (!agent || i <= 0) return false;
         List<Base.Step> all = messages.get(i - 1).steps;
-        return all.stream().allMatch(Base.Step::found) || all.stream().anyMatch(Base.Step::acts) && all.stream().noneMatch(s -> s.acts() && s.state == Base.Step.DONE);
+        return all.stream().allMatch(Base.Step::aside) || all.stream().anyMatch(Base.Step::acts) && all.stream().noneMatch(s -> s.acts() && s.state == Base.Step.DONE);
     }
 
     private Row step(Base.Step s, Base.Message m) {

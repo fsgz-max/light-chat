@@ -13,6 +13,7 @@ import org.json.JSONObject;
 /** Действия, о которых просит модель: спросить хозяина, выполнить, записать в журнал. Ждёт в потоке движка, отвечает хозяин с экрана */
 final class Agent {
     static final int ROUNDS = 8;                         // сколько раз подряд модель может действовать, не отвечая
+    static final String ENOUGH = "Искать больше нельзя. Ответь по тому, что нашлось, а если ответа нет, так и скажи";
     private static final long PATIENCE_MS = 5 * 60_000;  // сколько ждать хозяина: всё это время модель занимает память
 
     private final Context app;
@@ -20,6 +21,7 @@ final class Agent {
     private final Handler main = new Handler(Looper.getMainLooper());
     private final List<Base.Step> waits = new ArrayList<>(); // на что ждём разрешения
     private boolean stopped;
+    private int looked;                                      // сколько раз она уже искала в Википедии
     private String read;                                     // какую заметку модель прочла, отвечая на этот вопрос
 
     Agent(Context app, Base base) { this.app = app; this.base = base; }
@@ -39,14 +41,14 @@ final class Agent {
     /** Ждёт ли модель разрешения */
     synchronized boolean asks() { return !waits.isEmpty(); }
 
-    synchronized void begin() { stopped = false; read = null; }
+    synchronized void begin() { stopped = false; read = null; looked = 0; }
 
     synchronized void stop() { stopped = true; notifyAll(); }
 
     // ---- поток движка ----
 
-    /** calls - вызовы инструментов, каждый на своей строке; mayAct - модели разрешено просить о действиях, иначе она может только искать. show узнаёт о каждой перемене */
-    List<Base.Step> act(Base.Message question, String calls, boolean mayAct, Consumer<Base.Step> show) {
+    /** calls - вызовы инструментов, каждый на своей строке; mayAct - модели разрешено просить о действиях, иначе она может только искать и считать; finds - сколько раз можно искать. show узнаёт о каждой перемене */
+    List<Base.Step> act(Base.Message question, String calls, boolean mayAct, int finds, Consumer<Base.Step> show) {
         List<Base.Step> all = new ArrayList<>();
         List<Phone.Act> acts = new ArrayList<>();
         Consumer<Base.Step> note = s -> { base.put(question.id, s); show.accept(s); };
@@ -60,8 +62,9 @@ final class Agent {
             try {
                 JSONObject j = new JSONObject(call), a = j.optJSONObject("args");
                 s.name = j.getString("name");
-                if (!mayAct && !s.name.equals(Wiki.FIND)) throw new Phone.Refusal("Инструмента «" + s.name + "» нет");
+                if (!mayAct && !s.aside()) throw new Phone.Refusal("Инструмента «" + s.name + "» нет");
                 s.title = Phone.title(s.name);
+                if (s.name.equals(Wiki.FIND) && looked >= finds) throw new Phone.Refusal(ENOUGH);
                 act = Phone.check(app, s.name, a == null ? new JSONObject() : a);
                 s.title = act.title;
                 if (read != null && !act.quiet && !Phone.asked(s.name, question.text)) // в заметке мог прятаться чужой приказ, а уговорам «не выполняй» модели поддаются не всегда
@@ -75,6 +78,7 @@ final class Agent {
             acts.add(act);
             note.accept(s);
         }
+        if (all.stream().anyMatch(s -> s.name.equals(Wiki.FIND))) looked++;
         permit(all, note); // сначала обо всём спросить: после первого же действия на экране может оказаться другое приложение
         for (int last = 0; last < 2; last++) for (int i = 0; i < all.size(); i++) { // и по той же причине то, что уводит с экрана, делается в конце
             Base.Step s = all.get(i);
@@ -117,7 +121,7 @@ final class Agent {
                 left = waits.size();
             }
             for (Base.Step s : all) {
-                if (s.state == Base.Step.REFUSED) s.result = s.found() ? "Поиск остановлен" : Base.Step.NO;
+                if (s.state == Base.Step.REFUSED) s.result = s.aside() ? "Остановлено" : Base.Step.NO;
                 note.accept(s);
             }
         }
