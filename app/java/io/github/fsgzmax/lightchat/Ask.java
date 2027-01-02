@@ -244,7 +244,7 @@ final class Ask extends LinearLayout {
         wiki.setContentDescription(finds != null && finds ? "Искать в Википедии: включено" : "Искать в Википедии: выключено");
         light(think, thinks(), look.back, 20);
         think.setContentDescription(thinks() ? "Думать перед ответом: включено" : "Думать перед ответом: выключено");
-        Preset set = Preset.chosen(prefs), now = Preset.of(prefs, questions);
+        Preset set = Preset.chosen(prefs), now = Preset.of(prefs, questions, finds != null && finds);
         boolean auto = set == Preset.AUTO;
         String name = now.name.toLowerCase(Locale.ROOT);
         task.setText((!auto ? now.name : now == Preset.USUAL ? "Авто" : "Авто: " + name) + " ▾");

@@ -428,7 +428,7 @@ final class Engine {
             boolean act = think == AGENT;
             boolean count = Phone.sums(question) || all.stream().anyMatch(Phone::sums); // однажды понадобившись, калькулятор остаётся до конца разговора
             int deep = act ? Brain.chosen(prefs).care : think; // для Gemma
-            Preset preset = act ? Preset.AGENT : Preset.of(prefs, questions);
+            Preset preset = act ? Preset.AGENT : Preset.of(prefs, questions, wiki);
             if (gemma == null) tune(preset);
             Gemma.Taste taste = new Gemma.Taste(preset, prefs);
             StringBuilder calls = new StringBuilder();

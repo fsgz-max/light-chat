@@ -38,7 +38,7 @@ final class Head extends LinearLayout {
         dot.setSize(look.dp(8), look.dp(8));
         model.setCompoundDrawablesRelativeWithIntrinsicBounds(dot, null, null, null);
         model.setCompoundDrawablePadding(look.dp(8));
-        top.addView(model, new LayoutParams(0, wrap, 1));
+        top.addView(model, new LayoutParams(wrap, wrap, 1)); // не 0: с ним кнопка не растёт вслед за названием
         eject = look.icon(R.drawable.eject, "", look.dim, 36);
         eject.setOnClickListener(v -> unload());
         top.addView(eject);

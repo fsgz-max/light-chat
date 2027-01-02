@@ -15,11 +15,12 @@ final class Preset {
             OWN = new Preset("own", "Свои", "Значения с ползунков");
     /** Для действий на телефоне: здесь выдумка ни к чему. В списке её нет */
     static final Preset AGENT = new Preset("agent", "Действия", "", 30, 90, 0, 0, 100, 0, 0);
+    private static final Preset FACTS = new Preset("facts", "Факты", "Кто, когда, что такое", 30, 90, 5, 0, 100, 0, 0);
     static final Preset[] ALL = {
             AUTO, USUAL,
             new Preset("code", "Код", "Программы, скрипты, ошибки", 30, 90, 0, 0, 100, 0, 0),
             new Preset("math", "Математика", "Расчёты, уравнения, задачи", 30, 95, 0, 0, 100, 0, 0),
-            new Preset("facts", "Факты", "Кто, когда, что такое", 30, 90, 5, 0, 100, 0, 0),
+            FACTS,
             new Preset("analysis", "Анализ", "Сравнить, взвесить, составить план", 50, 95, 0, 0, 100, 0, 0),
             new Preset("study", "Учёба", "Объяснения, рефераты, экзамены", 50, 95, 3, 0, 100, 0, 0),
             new Preset("translate", "Перевод", "Ближе к исходному тексту", 20, 90, 0, 0, 100, 0, 0),
@@ -58,12 +59,14 @@ final class Preset {
         return AUTO;
     }
 
-    /** С какими настройками отвечать на последний из вопросов разговора */
-    static Preset of(SharedPreferences p, List<String> questions) {
+    /** С какими настройками отвечать на последний из вопросов разговора. finds - модель может искать в Википедии */
+    static Preset of(SharedPreferences p, List<String> questions, boolean finds) {
         Preset s = chosen(p);
         if (s != AUTO) return s;
         // Gemma узнаёт, как выбирать слова, один раз в начале разговора, поэтому для неё задачу задаёт первый вопрос
-        return find(Guess.task(Brain.chosen(p).gemma() && questions.size() > 1 ? questions.subList(0, 1) : questions));
+        boolean gemma = Brain.chosen(p).gemma();
+        Preset t = find(Guess.task(gemma && questions.size() > 1 ? questions.subList(0, 1) : questions));
+        return t == USUAL && finds && gemma ? FACTS : t; // с обычными она то не ищет и выдумывает, то коверкает найденные имена
     }
 
     private static Preset find(String key) {
