@@ -296,7 +296,7 @@ std::string Wiki::find(const std::string & query, size_t most) const {
 
     const bool exactly = std::any_of(words.begin(), words.end(), [](const Word & w) { return w.number || (w.stem.size() == 4 && w.stem[0] >= '1' && w.stem[0] <= '2'); }); // спрашивают о номере или о годе
 
-    struct Part { size_t page, at, from, to; double score; bool row; int place; }; // row - строка таблицы, place - её номер, если посчитан здесь и отвечает на вопрос
+    struct Part { size_t page, at, from, to; double score; bool row; int place; bool sure; }; // row - строка таблицы, place - её номер, если посчитан здесь и отвечает на вопрос, sure - отвечает номер, записанный в ней самой
     std::vector<std::vector<Piece>> pages;
     std::vector<Part> parts;
     std::vector<double> best; // лучшая оценка отрывка каждой статьи вместе с оценкой её самой
@@ -326,6 +326,7 @@ std::string Wiki::find(const std::string & query, size_t most) const {
                 double s = 0;
                 bool full = true;
                 int counted = 0;
+                bool sure = false;
                 double answer = 0; // строка с нужным номером
                 bool own = false; // в самой строке есть то, чего нет ни в заголовках, ни в именах столбцов
                 std::vector<double> here(words.size());
@@ -339,7 +340,7 @@ std::string Wiki::find(const std::string & query, size_t most) const {
                         const bool digits = w.stem[0] >= '0' && w.stem[0] <= '9';
                         if (digits && counts.count(w.stem) && cell(text, w.stem)) { here[j] = 1; }
                         if (!here[j] && digits && w.stem.size() == 4) { here[j] = during(text, atoi(w.stem.c_str())); }
-                        if (w.number && place == w.number && (!p.counted || w.ordinal)) { here[j] = std::max(here[j], !p.table ? 0.6 : p.counted ? 0.75 : 1); counted = p.counted && p.table ? place : 0; if (w.ordinal && p.table) { answer = 0.15*exact; } }
+                        if (w.number && place == w.number && (!p.counted || w.ordinal)) { here[j] = std::max(here[j], !p.table ? 0.6 : p.counted ? 0.75 : 1); counted = p.counted && p.table ? place : 0; if (w.ordinal && p.table) { answer = 0.15*exact; sure = !p.counted; } }
                         own |= here[j] > 0.5 && !title.count(w.stem) && !head.count(w.stem) && !columns.count(w.stem);
                     }
                 }
@@ -353,7 +354,7 @@ std::string Wiki::find(const std::string & query, size_t most) const {
                 }
                 if (full && exactly) { answer += 0.1; } // номер или год на месте, и всё остальное тоже
                 s = s/sum + answer + (p.head.empty() && (!row || own) ? 0.06 : 0); // главное обычно сказано во вступлении
-                parts.push_back({ k, i, from, to, s, row, counted });
+                parts.push_back({ k, i, from, to, s, row, counted, sure });
                 top = std::max(top, s);
             };
             if (!p.rows || p.card) { rate(0, p.text.size(), 0, false); continue; }
@@ -377,6 +378,8 @@ std::string Wiki::find(const std::string & query, size_t most) const {
     std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) { return best[a] > best[b]; });
     std::string out;
     std::set<size_t> shown;
+    // Второй президент Финляндии уже есть под своим номером - вторая строка списка председателей партии только собьёт
+    bool known = !order.empty() && std::any_of(parts.begin(), parts.end(), [&](const Part & p) { return p.page == order[0] && p.sure; });
     for (size_t n = 0; n < order.size() && n < 2; ++n) {
         const size_t page = order[n];
         const std::vector<Piece> & all = pages[page];
@@ -384,7 +387,9 @@ std::string Wiki::find(const std::string & query, size_t most) const {
         if (share < 300 || (n && best[page] < NEAR*best[order[0]])) { break; }
         std::string s = "Статья «" + title_of(found[page].page.path) + "»\n";
         std::vector<Part> mine;
-        for (const Part & p : parts) { if (p.page == page) { mine.push_back(p); } }
+        for (const Part & p : parts) { if (p.page == page && !(known && p.place)) { mine.push_back(p); } }
+        if (mine.empty()) { continue; }
+        known |= std::any_of(mine.begin(), mine.end(), [](const Part & p) { return p.place != 0; });
         std::stable_sort(mine.begin(), mine.end(), [](const Part & a, const Part & b) { return a.score > b.score; });
         size_t lead = 0;
         while (lead < all.size() && (all[lead].rows || !all[lead].head.empty() || all[lead].text.size() < 80)) { ++lead; }
