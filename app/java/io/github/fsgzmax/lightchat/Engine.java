@@ -467,7 +467,7 @@ final class Engine {
                 String now = calls.toString();
                 paused = System.currentTimeMillis();
                 calls.setLength(0);
-                List<Base.Step> did = agent.act(question, now, act, act || gemma == null ? Agent.ROUNDS : Wiki.ROUNDS, x -> { synchronized (this) { if (!out.steps.contains(x)) out.steps.add(x); } tell(); });
+                List<Base.Step> did = agent.act(question, now, act, act || gemma == null ? Agent.ROUNDS : gemma.finds(), x -> { synchronized (this) { if (!out.steps.contains(x)) out.steps.add(x); } tell(); });
                 if (gemma == null) for (Base.Step s : did) Core.result(handle, bytes(s.name), bytes(s.result));
                 if (stopped || n == Agent.ROUNDS) { r[0] = stopped ? Core.STOPPED : Core.LOOP; if (gemma != null) gemma.forget(); break; }
                 synchronized (this) { state = READING; percent = 0; for (StringBuilder b : List.of(thought, text)) if (b.length() > 0) b.append("\n\n"); }

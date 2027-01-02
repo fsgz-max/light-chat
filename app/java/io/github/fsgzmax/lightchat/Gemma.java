@@ -110,6 +110,9 @@ final class Gemma {
     /** Сколько токенов занимал разговор в конце последнего ответа */
     int length() { return held; }
 
+    /** Сколько раз искать ради одного вопроса: каждый поиск занимает до тысячи токенов */
+    int finds() { return context > CONTEXT ? 2 * Wiki.ROUNDS : Wiki.ROUNDS; }
+
     /** { чем кончилось, прочитано токенов, написано токенов, мс до первого слова, мс на ответ, мс на чтение }, как у {@link Core#ask} */
     int[] ask(long chat, List<Base.Message> old, Base.Message question, String orders, String tools, String now, int think, Taste taste, Core.Sink sink, BooleanSupplier stopped) throws IOException {
         boolean[] wrote = { false, false }; // ответ, размышления
