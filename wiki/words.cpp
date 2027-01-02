@@ -212,3 +212,38 @@ std::vector<std::string> spellings(const Word & word, Tongue t) {
     }
     return all;
 }
+
+struct Number { Part name; int value; };
+
+int ordinal(const Word & w, Tongue t) {
+    if (t == Tongue::ENGLISH) {
+        static constexpr Number ALL[] = { { U"first", 1 }, { U"second", 2 }, { U"third", 3 }, { U"fourth", 4 }, { U"fifth", 5 }, { U"sixth", 6 }, { U"seventh", 7 }, { U"eighth", 8 }, { U"ninth", 9 }, { U"tenth", 10 }, { U"eleventh", 11 },
+            { U"twelfth", 12 }, { U"thirteenth", 13 }, { U"fourteenth", 14 }, { U"fifteenth", 15 }, { U"sixteenth", 16 }, { U"seventeenth", 17 }, { U"eighteenth", 18 }, { U"nineteenth", 19 }, { U"twentieth", 20 }, { U"thirtieth", 30 },
+            { U"fortieth", 40 }, { U"fiftieth", 50 }, { U"sixtieth", 60 }, { U"seventieth", 70 }, { U"eightieth", 80 }, { U"ninetieth", 90 }, { U"hundredth", 100 } };
+        for (const Number & n : ALL) { if (w == n.name) { return n.value; } }
+        if (w.size() > 2 && w.size() < 6 && digit(w[0]) && digit(w[w.size() - 3]) && (ends(w, U"st") || ends(w, U"nd") || ends(w, U"rd") || ends(w, U"th"))) {
+            int v = 0;
+            for (size_t i = 0; i + 2 < w.size(); ++i) { if (!digit(w[i])) { return 0; } v = v*10 + int(w[i] - '0'); }
+            return v;
+        }
+    }
+    if (t == Tongue::RUSSIAN) {
+        static constexpr Number ALL[] = { { U"перв", 1 }, { U"втор", 2 }, { U"четверт", 4 }, { U"пят", 5 }, { U"шест", 6 }, { U"седьм", 7 }, { U"восьм", 8 }, { U"девят", 9 }, { U"десят", 10 }, { U"одиннадцат", 11 }, { U"двенадцат", 12 },
+            { U"тринадцат", 13 }, { U"четырнадцат", 14 }, { U"пятнадцат", 15 }, { U"шестнадцат", 16 }, { U"семнадцат", 17 }, { U"восемнадцат", 18 }, { U"девятнадцат", 19 }, { U"двадцат", 20 }, { U"тридцат", 30 }, { U"сороков", 40 },
+            { U"пятидесят", 50 }, { U"шестидесят", 60 }, { U"семидесят", 70 }, { U"восьмидесят", 80 }, { U"девяност", 90 }, { U"сот", 100 } };
+        static constexpr Part ENDS[] = { U"ый", U"ой", U"ая", U"ое", U"ого", U"ому", U"ым", U"ом", U"ую", U"ые", U"ых", U"ыми" }, THIRD[] = { U"ий", U"ья", U"ье", U"ьего", U"ьему", U"ьим", U"ьем", U"ьей", U"ью", U"ьи", U"ьих", U"ьими" };
+        for (Part e : ENDS) {
+            if (!ends(w, e)) { continue; }
+            for (const Number & n : ALL) { if (Part(w).substr(0, w.size() - e.size()) == n.name) { return n.value; } }
+        }
+        for (Part e : THIRD) { if (ends(w, e) && Part(w).substr(0, w.size() - e.size()) == U"трет") { return 3; } }
+    }
+    return 0;
+}
+
+int tens(const Word & w, Tongue t) {
+    static constexpr Number RUSSIAN[] = { { U"двадцать", 20 }, { U"тридцать", 30 }, { U"сорок", 40 }, { U"пятьдесят", 50 }, { U"шестьдесят", 60 }, { U"семьдесят", 70 }, { U"восемьдесят", 80 }, { U"девяносто", 90 } },
+        ENGLISH[] = { { U"twenty", 20 }, { U"thirty", 30 }, { U"forty", 40 }, { U"fifty", 50 }, { U"sixty", 60 }, { U"seventy", 70 }, { U"eighty", 80 }, { U"ninety", 90 } };
+    for (const Number & n : t == Tongue::ENGLISH ? ENGLISH : RUSSIAN) { if (w == n.name) { return n.value; } }
+    return 0;
+}

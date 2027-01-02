@@ -23,3 +23,7 @@ std::vector<std::string> stems(std::string_view text, Tongue t);
 // Как это слово и другие его формы могут быть записаны в индексе. Буквы «й» там нет, вместо неё «и», и правила режут такие
 // окончания по-своему: «битва» и «битвы» лежат под «битв», а «битвой» - под «битво»
 std::vector<std::string> spellings(const std::u32string & word, Tongue t);
+
+// Порядковое число: «второй» -> 2, «16th» -> 16; 0 - слово не о том. Десятки перед ним - отдельное слово: «двадцать первый»
+int ordinal(const std::u32string & word, Tongue t);
+int tens(const std::u32string & word, Tongue t);
